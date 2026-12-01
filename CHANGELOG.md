@@ -1,5 +1,13 @@
 # 更新日志 (Changelog)
 
+## v0.1.5
+
+### ✨ 听网友的劝,改个名
+- **正式更名为 `FoliaMD`**：统一应用名称、安装包标识（`com.foliamd.app`）、窗口标题、托盘菜单、四语界面、内置使用说明、便携版产物命名（`FoliaMD.exe` / `FoliaMD_x.x.x_x64-portable.zip`）与 GitHub 仓库地址（`harry10086/FoliaMD`），避免与其他同名软件混淆。
+- **便携版 WebView2 数据目录完全本地化**：当检测到同级目录存在 `portable.txt`（便携模式）时，自动将 WebView2 运行时数据目录定向至程序同级的 `data/webview/`，做到真正零 `AppData` 残留；安装版则继续保持系统默认的 `%LOCALAPPDATA%` 目录以保障最佳启动速度。
+
+---
+
 ## v0.1.4
 
 ### ✨ 新增功能

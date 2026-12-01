@@ -13,6 +13,7 @@ import {
   RefreshCw,
   ExternalLink,
   CheckCircle2,
+  Download,
   Code2,
   Save,
   AlertCircle,
@@ -1109,7 +1110,7 @@ onBeforeUnmount(() => {
             <h2 class="section-title">{{ t("settings.aboutSection") }}</h2>
 
             <div class="about-hero">
-              <img src="/logo.svg" alt="Folia Logo" class="about-logo" />
+              <img src="/logo.svg" alt="FoliaMD Logo" class="about-logo" />
               <div class="about-meta">
                 <div class="about-title-row">
                   <span class="about-name">{{ t("app.windowTitle") }}</span>
@@ -1143,7 +1144,7 @@ onBeforeUnmount(() => {
               <div class="about-info-row">
                 <span class="about-key">{{ t("settings.repo") }}</span>
                 <button class="link-btn" @click="openExternal(GITHUB_REPO_URL)">
-                  github.com/harry10086/Folia <ExternalLink :size="12" />
+                  github.com/harry10086/FoliaMD <ExternalLink :size="12" />
                 </button>
               </div>
             </div>

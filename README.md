@@ -1,9 +1,9 @@
-# Folia
-> **Folia** 是什么？和 Obsidian 一样：**文件系统就是数据库，Markdown 就是数据格式。**
+# FoliaMD
+> **FoliaMD** 是什么？和 Obsidian 一样：**文件系统就是数据库，Markdown 就是数据格式。**
 
-**Folia** 是一个基于 Tauri 2 + Vue 3 + CodeMirror 6 的 Markdown 笔记管理器。本地文件夹优先、零隐藏数据库、跨平台、极轻量的 Obsidian 替代。
+**FoliaMD** 是一个基于 Tauri 2 + Vue 3 + CodeMirror 6 的 Markdown 笔记管理器。本地文件夹优先、零隐藏数据库、跨平台、极轻量的 Obsidian 替代。
 
-**Folia 没有：**
+**FoliaMD 没有：**
 - 没有在笔记目录生成任何**隐藏配置或数据库**
 - 没有常驻内存的**全文索引**
 - 没有复杂的**插件市场与 CSS 脚本体系**
@@ -13,7 +13,7 @@
 - 没有各种**美化主题**
 - 没有 **AI 助手和 Skills**
 
-**Folia 有：**
+**FoliaMD 有：**
 - 任意添加**多个笔记库**
 - **自动保存和可恢复的本地版本编辑历史**（零笔记库污染）
 - **双栏 / 三栏浏览编辑**以及**行级文件对比（Diff）**
@@ -25,7 +25,7 @@
 ![深色](https://github.mianao.info/https://raw.githubusercontent.com/harry10086/picx-images-hosting/master/folia/深色.webp)
 
 ![双栏浅](https://github.mianao.info/https://raw.githubusercontent.com/harry10086/picx-images-hosting/master/folia/双栏浅.webp)
-如果你和我一样，只是信息收集、日常写作、记录、整理和阅读 Markdown 文档，那应该用得上这款轻量笔记软件 **Folia**。
+如果你和我一样，只是信息收集、日常写作、记录、整理和阅读 Markdown 文档，那应该用得上这款轻量笔记软件 **FoliaMD**。
 
 > 虽然说是全平台，实际上 Linux 和 macOS 我都没测过，macOS 我没条件测，Linux 我实在不想测，因为之前测 **RimeTune** 时把我搞累了，不想碰了。
 > 如有需要请自行 AI 去改吧，改完记得 PR 就好，反正我也都是 AI。
@@ -41,7 +41,7 @@
 - **完整文件树与精准局部监听**：支持新建笔记/文件夹、重命名、复制副本、拖拽移动、在系统文件管理器中定位，删除默认移至系统回收站防止误删；文件变更监听按路径**仅局部刷新受影响的笔记库**，并自动忽略 `build_dir`、`staging_dir`、`__pycache__`、`.venv` 等常见编译缓存目录。
 - **侧边栏自动隐藏、自动跟随与笔记库高亮**：支持固定显示、一键折叠或**鼠标贴边自动隐藏/滑出**；点击或切换任意标签页时，左侧文件树会自动展开所在目录、高亮所属笔记库与当前文件并平滑滚动定位。
 - **持久化内嵌命令终端分栏（PTY + xterm.js）**：点击左侧栏任意笔记库横条上的终端图标，即可在右侧分栏直接打开该目录的真实交互终端（Windows 默认自动使用 Git Bash，支持自由切换 PowerShell / CMD / Zsh / 自定义路径及调整字体、字号、行高与光标样式）；**切换/关闭同栏文档或跨分栏拖拽终端时完整保留终端进程与历史输出不重启**，且打开终端后新开笔记会自动落入非终端文档栏。
-- **零侵入目录结构**：不强制图片或附件存放路径，不在笔记库内写入 `.folia` 等隐藏文件夹；安装版配置与历史保存在系统应用数据目录（Windows 为 `%APPDATA%\Folia`），**Windows 便携版**在程序同级目录保留 `portable.txt` 时自动将全部数据保存在同级 `data/` 目录实现真正绿色免安装。
+- **零侵入目录结构**：不强制图片或附件存放路径，不在笔记库内写入 `.folia` 等隐藏文件夹；安装版配置与历史保存在系统应用数据目录（Windows 为 `%APPDATA%\FoliaMD`），**Windows 便携版**在程序同级目录保留 `portable.txt` 时自动将全部数据保存在同级 `data/` 目录实现真正绿色免安装。
 ![双栏](https://github.mianao.info/https://raw.githubusercontent.com/harry10086/picx-images-hosting/master/folia/双栏.webp)
 
 ### 2. CodeMirror 6 双模式编辑器与 HTML 预览
@@ -119,7 +119,7 @@
 ### 项目目录结构
 
 ```text
-Folia/
+FoliaMD/
 ├── src/                        # 前端应用（Vue 3 + TypeScript）
 │   ├── core/                   # 与 UI 框架解耦的核心业务层
 │   │   ├── i18n/               # 简/繁/英/日四语国际化词典与热切换引擎

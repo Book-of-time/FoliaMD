@@ -174,7 +174,8 @@ pub fn run() {
     let protocol_standalone_roots = Arc::clone(&standalone_roots);
 
     // Support true portable mode: if `portable.txt` exists next to the executable,
-    // store app config & crash recovery drafts in `<exe_dir>/data` instead of system AppData.
+    // store app config, history, recovery drafts, AND WebView2 data in `<exe_dir>/data`
+    // instead of system AppData (100% zero C:\Users\...\AppData footprint).
     let portable_dir = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|p| p.to_path_buf()))
@@ -186,10 +187,12 @@ pub fn run() {
             }
         });
 
+    let portable_webview_dir = portable_dir.as_ref().map(|d| d.join("webview"));
+
     let app_data_dir = portable_dir.unwrap_or_else(|| {
         dirs::data_dir()
             .unwrap_or_else(|| PathBuf::from("."))
-            .join("Folia")
+            .join("FoliaMD")
     });
 
     let initial_tray_behavior = load_initial_tray_behavior(&app_data_dir);
@@ -246,6 +249,19 @@ pub fn run() {
         })
         .manage(runtime_state)
         .setup(move |app| {
+            // Create the main window from tauri.conf.json so portable mode can redirect
+            // WebView2's UserDataFolder into `<exe_dir>/data/webview` while installer mode
+            // keeps the default `%LOCALAPPDATA%\com.folia.notes`.
+            if let Some(mut win_cfg) = app.config().app.windows.first().cloned() {
+                win_cfg.create = true;
+                let mut wb = tauri::WebviewWindowBuilder::from_config(app.handle(), &win_cfg)?;
+                if let Some(ref webview_dir) = portable_webview_dir {
+                    let _ = std::fs::create_dir_all(webview_dir);
+                    wb = wb.data_directory(webview_dir.clone());
+                }
+                wb.build()?;
+            }
+
             let state = app.state::<AppRuntimeState>();
             let _ = state.watcher.init(app.handle().clone());
 
@@ -265,13 +281,13 @@ pub fn run() {
                 }
             });
 
-            let show_item = MenuItem::with_id(app, "tray_show", "显示 Folia", true, None::<&str>)?;
-            let quit_item = MenuItem::with_id(app, "tray_quit", "退出 Folia", true, None::<&str>)?;
+            let show_item = MenuItem::with_id(app, "tray_show", "显示 FoliaMD", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "tray_quit", "退出 FoliaMD", true, None::<&str>)?;
             let tray_menu = Menu::with_items(app, &[&show_item, &quit_item])?;
 
             let mut tray_builder = TrayIconBuilder::with_id("folia-tray")
                 .menu(&tray_menu)
-                .tooltip("Folia")
+                .tooltip("FoliaMD")
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "tray_show" => restore_main_window(app),

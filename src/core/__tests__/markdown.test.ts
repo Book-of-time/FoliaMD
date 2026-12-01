@@ -481,21 +481,21 @@ colors:
 
   it("switches UI translations cleanly across zh-CN, zh-TW, en-US, and ja-JP", () => {
     setLocalePreference("zh-CN");
-    expect(t("app.windowTitle")).toBe("Folia");
+    expect(t("app.windowTitle")).toBe("FoliaMD");
     expect(t("app.tagline")).toBe("轻量简洁无数据库的 Markdown 笔记工作台");
     expect(t("sidebar.matchedFiles", { count: 5 })).toBe("匹配文件（5）");
 
     setLocalePreference("zh-TW");
-    expect(t("app.windowTitle")).toBe("Folia");
+    expect(t("app.windowTitle")).toBe("FoliaMD");
     expect(t("settings.brand")).toBe("設定中心");
 
     setLocalePreference("en-US");
-    expect(t("app.windowTitle")).toBe("Folia");
+    expect(t("app.windowTitle")).toBe("FoliaMD");
     expect(t("settings.brand")).toBe("Settings");
     expect(t("sidebar.matchedFiles", { count: 3 })).toBe("Matching Files (3)");
 
     setLocalePreference("ja-JP");
-    expect(t("app.windowTitle")).toBe("Folia");
+    expect(t("app.windowTitle")).toBe("FoliaMD");
     expect(t("settings.brand")).toBe("設定");
     expect(t("outline.title")).toBe("アウトライン");
 

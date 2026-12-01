@@ -7,12 +7,12 @@ export interface UserGuideDocument {
   content: string;
 }
 
-const GUIDE_ZH_CN = `# Folia 使用说明
+const GUIDE_ZH_CN = `# FoliaMD 使用说明
 
 > [!TIP]
-> **欢迎使用 Folia！** 本文档本身就是一篇标准 Markdown 文档：你可以打开右侧 **目录大纲** 快速跳转任意章节，也可以按 \`Ctrl+E\` 切换到源码模式查看各种扩展语法的写法，或通过右上角菜单将其导出为 HTML / PDF / Word。
+> **欢迎使用 FoliaMD！** 本文档本身就是一篇标准 Markdown 文档：你可以打开右侧 **目录大纲** 快速跳转任意章节，也可以按 \`Ctrl+E\` 切换到源码模式查看各种扩展语法的写法，或通过右上角菜单将其导出为 HTML / PDF / Word。
 
-Folia 是一款**轻量简洁、零隐藏数据库、跨平台**的本地 Markdown 笔记工作台。你写下的每一篇笔记都以纯文本 \`.md\` 文件直接保存在你的硬盘文件夹中，不生成 \`.obsidian/\` 或隐藏数据库文件，随时可以用任何编辑器、Git 或云盘自由同步。
+FoliaMD 是一款**轻量简洁、零隐藏数据库、跨平台**的本地 Markdown 笔记工作台。你写下的每一篇笔记都以纯文本 \`.md\` 文件直接保存在你的硬盘文件夹中，不生成 \`.obsidian/\` 或隐藏数据库文件，随时可以用任何编辑器、Git 或云盘自由同步。
 
 ---
 
@@ -20,23 +20,23 @@ Folia 是一款**轻量简洁、零隐藏数据库、跨平台**的本地 Markdo
 
 ### 1.1 挂载多笔记库与显示别名
 1. 点击左侧边栏底部的 **「添加笔记库」**，选择任意本地文件夹即可挂载；支持同时挂载多个不同路径的笔记库。
-2. **同名目录支持**：如果不同磁盘或路径下有同名文件夹（例如 \`D:\\Notes\` 与 \`E:\\Notes\`），Folia 可以同时挂载并正常区分。
-3. **自定义显示别名**：在左侧笔记库横条上 **右键 → 修改显示别名**，即可自定义在 Folia 中显示的名称（仅影响软件界面，不会修改磁盘上的实际文件夹名）；右键菜单也支持一键复制该笔记库的真实路径。
+2. **同名目录支持**：如果不同磁盘或路径下有同名文件夹（例如 \`D:\\Notes\` 与 \`E:\\Notes\`），FoliaMD 可以同时挂载并正常区分。
+3. **自定义显示别名**：在左侧笔记库横条上 **右键 → 修改显示别名**，即可自定义在 FoliaMD 中显示的名称（仅影响软件界面，不会修改磁盘上的实际文件夹名）；右键菜单也支持一键复制该笔记库的真实路径。
 
 ### 1.2 便携模式 vs 安装模式（数据存放在哪？）
 
-Folia 通过检测 \`Folia.exe\` 同级目录下是否存在 \`portable.txt\` 自动决定数据目录：
+FoliaMD 通过检测 \`FoliaMD.exe\` 同级目录下是否存在 \`portable.txt\` 自动决定数据目录：
 
 | 运行模式 | 触发条件 | 配置、主题与历史快照存放位置 | 适用场景 |
 | :--- | :--- | :--- | :--- |
-| **便携模式** | \`Folia.exe\` 同级目录存在 \`portable.txt\` | 程序同级目录 \`data/\`<br>（历史快照在 \`data/history/\`） | U 盘随身携带、网盘同步<br>绿色免安装、不留系统痕迹 |
-| **安装 / 单文件模式** | 同级目录无 \`portable.txt\` | Windows：\`%APPDATA%\\Folia\`<br>macOS：\`~/Library/Application Support/Folia\`<br>Linux：\`~/.config/Folia\` | 固定主力机长期使用<br>单独下载 \`Folia.exe\` 直接运行 |
+| **便携模式** | \`FoliaMD.exe\` 同级目录存在 \`portable.txt\` | 程序同级目录 \`data/\`<br>（历史快照在 \`data/history/\`） | U 盘随身携带、网盘同步<br>绿色免安装、不留系统痕迹 |
+| **安装 / 单文件模式** | 同级目录无 \`portable.txt\` | Windows：\`%APPDATA%\\FoliaMD\`<br>macOS：\`~/Library/Application Support/FoliaMD\`<br>Linux：\`~/.config/FoliaMD\` | 固定主力机长期使用<br>单独下载 \`FoliaMD.exe\` 直接运行 |
 
 > [!NOTE]
-> 如果你是从 GitHub Release 下载的单文件或安装包，但希望改为便携模式，只需在 \`Folia.exe\` 同级目录新建一个名为 \`portable.txt\` 的空文本文件后重启软件即可。
+> 如果你是从 GitHub Release 下载的单文件或安装包，但希望改为便携模式，只需在 \`FoliaMD.exe\` 同级目录新建一个名为 \`portable.txt\` 的空文本文件后重启软件即可。
 
 ### 1.3 单实例运行与状态记忆
-- Folia 同一时刻仅运行一个主实例；再次双击图标启动时会自动唤醒并置顶已有窗口，避免多开导致配置冲突。
+- FoliaMD 同一时刻仅运行一个主实例；再次双击图标启动时会自动唤醒并置顶已有窗口，避免多开导致配置冲突。
 - 关闭软件时自动保存窗口尺寸与最大化状态、已打开标签页、固定状态、实时/源码视图、分栏方向与分栏比例，下次打开直接无缝继续。
 
 ---
@@ -50,7 +50,7 @@ Folia 通过检测 \`Folia.exe\` 同级目录下是否存在 \`portable.txt\` �
 - **单库精准刷新**：文件树会自动监听磁盘变动并仅局部刷新受影响的笔记库（自动忽略 \`node_modules\`、\`target\`、\`build_dir\`、\`__pycache__\` 等编译缓存目录）；如需手动刷新，在笔记库横条上 **右键 → 刷新笔记库**。
 
 ### 2.2 分笔记库 / 分文件夹独立排序与手动自由排序
-Folia 支持为**每个笔记库**以及库内**任意子文件夹**单独指定排序方式，未单独设置的子目录自动逐级继承父级排序：
+FoliaMD 支持为**每个笔记库**以及库内**任意子文件夹**单独指定排序方式，未单独设置的子目录自动逐级继承父级排序：
 
 | 排序模式 | 说明 |
 | :--- | :--- |
@@ -67,7 +67,7 @@ Folia 支持为**每个笔记库**以及库内**任意子文件夹**单独指定
   - 支持筛选开关：\`Aa\` 区分大小写、\`\\b\` 全词匹配、\`.*\` 正则表达式，以及按单个笔记库限定检索范围。
 
 ### 2.4 图片粘贴策略、外部图片本地化与底部附件栏
-- **本地图片保存路径**：在编辑器中粘贴截图（\`Ctrl+V\`）或拖入图片时，Folia 会按「设置 → 编辑设置」中的规则自动保存图片文件并插入相对路径链接（支持四种位置：当前笔记子文件夹、同级目录、笔记库根目录子文件夹或**自定义指定文件夹**）。
+- **本地图片保存路径**：在编辑器中粘贴截图（\`Ctrl+V\`）或拖入图片时，FoliaMD 会按「设置 → 编辑设置」中的规则自动保存图片文件并插入相对路径链接（支持四种位置：当前笔记子文件夹、同级目录、笔记库根目录子文件夹或**自定义指定文件夹**）。
 - **外部网络图片一键本地化（支持分笔记库手动 / 自动）**：点击文档顶部工具栏的 **「下载网络图片」** 图标，可将文档中的外部 \`http(s)\` 图片（含 Markdown 与 \`<img>\` 标签，自动跳过代码块）并发下载到本地并自动替换为相对路径（自动按内容哈希去重）。可在设置中配置全局默认模式，也可在设置或左侧笔记库右键菜单中为**不同笔记库单独设置**「仅手动」或「自动（粘贴含图文本与保存时自动下载）」。
 - **底部附件栏**：点击顶部工具栏回形针图标可展开**底部附件栏**，实时列出当前笔记目录下的图片与附件，支持一键插入到正文、复制相对路径或在资源管理器中定位。
 
@@ -196,7 +196,7 @@ flowchart LR
 
 1. **双向链接格式**：支持 \`[[目标笔记名]]\` 与标准相对路径 \`[显示名](路径.md)\`，可在「设置 → 编辑设置」中设定默认插入格式。按住 <kbd>Ctrl</kbd> 点击链接即可跳转。
 2. **断链实时提示**：如果 \`[[双链]]\` 指向的笔记已被删除或尚不存在，实时预览会自动用暗红虚线标出并提示。
-3. **重命名自动同步引用**：在侧边栏重命名笔记文件后，Folia 会自动扫描笔记库中引用该文件的笔记，并弹窗让你确认是否一键同步更新所有 \`[[双链]]\` 与相对路径链接（自动跳过代码块内的文字）。
+3. **重命名自动同步引用**：在侧边栏重命名笔记文件后，FoliaMD 会自动扫描笔记库中引用该文件的笔记，并弹窗让你确认是否一键同步更新所有 \`[[双链]]\` 与相对路径链接（自动跳过代码块内的文字）。
 4. **目录大纲与锚点跳转**：
    - 点击顶栏大纲按钮（或 <kbd>Ctrl+Shift+O</kbd>）展开右侧目录大纲，点击标题平滑滚动定位。
    - 支持自定义锚点 \`### 章节标题 {#my-id}\`、\`[[#章节标题]]\`、\`[跳转](#my-id)\` 以及 \`<a id="anchor"></a>\` 文档内跳转。
@@ -223,11 +223,11 @@ flowchart LR
 - 在左侧文件树右键任意文件选择「与当前标签 Diff 对比」，或右键标签页选择对比，即可打开双栏差异视图。
 - 采用 **VS Code 风格高对比度高亮**：左侧删除/旧内容为淡红底色 + 深红词级高亮 + 红色行号竖条，右侧新增/新内容为淡绿底色 + 深绿词级高亮 + 绿色行号竖条，缺失行采用 45° 斜纹占位对齐。
 - 弹窗顶栏显示差异总数徽章，点击 **↑ / ↓** 按钮可在每一处差异之间一键跳转。
-- 当你在外部程序修改了正在编辑的文件时，Folia 会自动拦截覆盖冲突并弹出 Diff 对比，让你自由选择「采用磁盘版本」或「保留当前编辑并写入」。
+- 当你在外部程序修改了正在编辑的文件时，FoliaMD 会自动拦截覆盖冲突并弹出 Diff 对比，让你自由选择「采用磁盘版本」或「保留当前编辑并写入」。
 
 ### 7.2 本地版本历史（绝不污染笔记库）
 - 自动保存时默认每 **5 分钟**记录一条去重快照（间隔与单文件最大保留份数可在「设置 → 编辑设置」调整）；按 <kbd>Ctrl+S</kbd> 手动保存会立即打点。
-- 所有快照仅存放在 Folia 应用数据目录（便携版为 \`data/history/\`），绝不向你的笔记库写入任何隐藏文件。
+- 所有快照仅存放在 FoliaMD 应用数据目录（便携版为 \`data/history/\`），绝不向你的笔记库写入任何隐藏文件。
 - 点击编辑器顶栏的 **历史时钟图标**，即可按时间轴查看所有历史版本，支持与当前版本 Diff 对比、预览全文、复制旧版内容或一键恢复（恢复前会自动备份当前内容防止误操作）。
 
 ---
@@ -276,29 +276,29 @@ flowchart LR
 ## 十一、常见问题 FAQ
 
 <details>
-<summary>Q1：为什么我运行从 GitHub 下载的单文件 Folia.exe 后，同级目录没有生成 data 文件夹？</summary>
+<summary>Q1：为什么我运行从 GitHub 下载的单文件 FoliaMD.exe 后，同级目录没有生成 data 文件夹？</summary>
 
-Folia 通过程序同级目录是否存在 \`portable.txt\` 判断运行模式：
+FoliaMD 通过程序同级目录是否存在 \`portable.txt\` 判断运行模式：
 - 下载 **Portable 便携版 ZIP** 解压后自带 \`portable.txt\`，会自动在同级生成 \`data/\` 文件夹；
-- 若单独运行安装版或裸 \`Folia.exe\`（无 \`portable.txt\`），数据会自动保存在系统应用数据目录（Windows 为 \`%APPDATA%\\Folia\`）。只要在同级补建一个空的 \`portable.txt\` 文件即可切换为便携模式。
+- 若单独运行安装版或裸 \`FoliaMD.exe\`（无 \`portable.txt\`），数据会自动保存在系统应用数据目录（Windows 为 \`%APPDATA%\\FoliaMD\`）。只要在同级补建一个空的 \`portable.txt\` 文件即可切换为便携模式。
 
 </details>
 
 <details>
 <summary>Q2：本地版本历史会不会在我的笔记库里生成隐藏文件或占用 Git 仓库？</summary>
 
-**绝对不会。** 所有历史快照（及崩溃恢复草稿）均存放在 Folia 独立的应用数据目录（便携版为 \`data/history/\`，安装版为 \`%APPDATA%\\Folia\\history\\\`），你的笔记库文件夹始终保持 100% 干净。
+**绝对不会。** 所有历史快照（及崩溃恢复草稿）均存放在 FoliaMD 独立的应用数据目录（便携版为 \`data/history/\`，安装版为 \`%APPDATA%\\FoliaMD\\history\\\`），你的笔记库文件夹始终保持 100% 干净。
 
 </details>
 
 `;
 
-const GUIDE_ZH_TW = `# Folia 使用說明
+const GUIDE_ZH_TW = `# FoliaMD 使用說明
 
 > [!TIP]
-> **歡迎使用 Folia！** 本文件本身就是一篇標準 Markdown 文件：你可以開啟右側 **目錄大綱** 快速跳轉任意章節，也可以按 \`Ctrl+E\` 切換至原始碼模式檢視各種擴充語法的寫法，或透過右上角選單將其匯出為 HTML / PDF / Word。
+> **歡迎使用 FoliaMD！** 本文件本身就是一篇標準 Markdown 文件：你可以開啟右側 **目錄大綱** 快速跳轉任意章節，也可以按 \`Ctrl+E\` 切換至原始碼模式檢視各種擴充語法的寫法，或透過右上角選單將其匯出為 HTML / PDF / Word。
 
-Folia 是一款**輕量簡潔、零隱藏資料庫、跨平台**的本地 Markdown 筆記工作台。你寫下的每一篇筆記都以純文字 \`.md\` 檔案直接儲存在你的硬碟資料夾中，不產生 \`.obsidian/\` 或隱藏資料庫檔案，隨時可以用任何編輯器、Git 或雲端硬碟自由同步。
+FoliaMD 是一款**輕量簡潔、零隱藏資料庫、跨平台**的本地 Markdown 筆記工作台。你寫下的每一篇筆記都以純文字 \`.md\` 檔案直接儲存在你的硬碟資料夾中，不產生 \`.obsidian/\` 或隱藏資料庫檔案，隨時可以用任何編輯器、Git 或雲端硬碟自由同步。
 
 ---
 
@@ -306,23 +306,23 @@ Folia 是一款**輕量簡潔、零隱藏資料庫、跨平台**的本地 Markdo
 
 ### 1.1 掛載多筆記庫與顯示別名
 1. 點擊左側欄底部的 **「新增筆記庫」**，選擇任意本地資料夾即可掛載；支援同時掛載多個不同路徑的筆記庫。
-2. **同名目錄支援**：如果不同磁碟或路徑下有同名資料夾（例如 \`D:\\Notes\` 與 \`E:\\Notes\`），Folia 可以同時掛載並正常區分。
-3. **自訂顯示別名**：在左側筆記庫橫條上 **右鍵 → 修改顯示別名**，即可自訂在 Folia 中顯示的名稱（僅影響軟體介面，不會修改磁碟上的實際資料夾名稱）；右鍵選單亦支援一鍵複製該筆記庫的真實路徑。
+2. **同名目錄支援**：如果不同磁碟或路徑下有同名資料夾（例如 \`D:\\Notes\` 與 \`E:\\Notes\`），FoliaMD 可以同時掛載並正常區分。
+3. **自訂顯示別名**：在左側筆記庫橫條上 **右鍵 → 修改顯示別名**，即可自訂在 FoliaMD 中顯示的名稱（僅影響軟體介面，不會修改磁碟上的實際資料夾名稱）；右鍵選單亦支援一鍵複製該筆記庫的真實路徑。
 
 ### 1.2 可攜模式 vs 安裝模式（資料存放在哪？）
 
-Folia 透過偵測 \`Folia.exe\` 同層目錄下是否存在 \`portable.txt\` 自動決定資料目錄：
+FoliaMD 透過偵測 \`FoliaMD.exe\` 同層目錄下是否存在 \`portable.txt\` 自動決定資料目錄：
 
 | 執行模式 | 觸發條件 | 設定、主題與歷史快照存放位置 | 適用情境 |
 | :--- | :--- | :--- | :--- |
-| **可攜模式** | \`Folia.exe\` 同層目錄存在 \`portable.txt\` | 程式同層目錄 \`data/\`<br>（歷史快照在 \`data/history/\`） | 隨身碟攜帶、雲端同步<br>綠色免安裝、不留系統痕跡 |
-| **安裝 / 單檔模式** | 同層目錄無 \`portable.txt\` | Windows：\`%APPDATA%\\Folia\`<br>macOS：\`~/Library/Application Support/Folia\`<br>Linux：\`~/.config/Folia\` | 固定主力機長期使用<br>單獨下載 \`Folia.exe\` 直接執行 |
+| **可攜模式** | \`FoliaMD.exe\` 同層目錄存在 \`portable.txt\` | 程式同層目錄 \`data/\`<br>（歷史快照在 \`data/history/\`） | 隨身碟攜帶、雲端同步<br>綠色免安裝、不留系統痕跡 |
+| **安裝 / 單檔模式** | 同層目錄無 \`portable.txt\` | Windows：\`%APPDATA%\\FoliaMD\`<br>macOS：\`~/Library/Application Support/FoliaMD\`<br>Linux：\`~/.config/FoliaMD\` | 固定主力機長期使用<br>單獨下載 \`FoliaMD.exe\` 直接執行 |
 
 > [!NOTE]
-> 如果你是從 GitHub Release 下載的單檔或安裝包，但希望改為可攜模式，只需在 \`Folia.exe\` 同層目錄新增一個名為 \`portable.txt\` 的空文字檔後重新啟動軟體即可。
+> 如果你是從 GitHub Release 下載的單檔或安裝包，但希望改為可攜模式，只需在 \`FoliaMD.exe\` 同層目錄新增一個名為 \`portable.txt\` 的空文字檔後重新啟動軟體即可。
 
 ### 1.3 單一實例執行與狀態記憶
-- Folia 同一時刻僅執行一個主實例；再次雙擊圖示啟動時會自動喚醒並置頂既有視窗，避免多開導致設定衝突。
+- FoliaMD 同一時刻僅執行一個主實例；再次雙擊圖示啟動時會自動喚醒並置頂既有視窗，避免多開導致設定衝突。
 - 關閉軟體時自動儲存視窗尺寸與最大化狀態、已開啟分頁、釘選狀態、即時/原始碼檢視、分割方向與分割比例，下次開啟無縫延續。
 
 ---
@@ -336,7 +336,7 @@ Folia 透過偵測 \`Folia.exe\` 同層目錄下是否存在 \`portable.txt\` �
 - **單庫精準重新整理**：檔案樹會自動監聽磁碟變動並僅局部重新整理受影響的筆記庫（自動忽略 \`node_modules\`、\`target\`、\`build_dir\`、\`__pycache__\` 等編譯快取目錄）；如需手動整理，在筆記庫橫條上 **右鍵 → 重新整理筆記庫**。
 
 ### 2.2 分筆記庫 / 分資料夾獨立排序與手動自由排序
-Folia 支援為**每個筆記庫**以及庫內**任意子資料夾**單獨指定排序方式，未單獨設定的子目錄自動逐級繼承父層排序：
+FoliaMD 支援為**每個筆記庫**以及庫內**任意子資料夾**單獨指定排序方式，未單獨設定的子目錄自動逐級繼承父層排序：
 
 | 排序模式 | 說明 |
 | :--- | :--- |
@@ -353,7 +353,7 @@ Folia 支援為**每個筆記庫**以及庫內**任意子資料夾**單獨指定
   - 支援篩選開關：\`Aa\` 區分大小寫、\`\\b\` 全詞比對、\`.*\` 正規表達式，以及按單一筆記庫限定檢索範圍。
 
 ### 2.4 圖片貼上策略、外部圖片本地化與底部附件欄
-- **本地圖片儲存路徑**：在編輯器中貼上截圖（\`Ctrl+V\`）或拖入圖片時，Folia 會依「設定 → 編輯設定」中的規則自動儲存圖片並插入相對路徑連結（支援四種位置：目前筆記子資料夾、同層目錄、筆記庫根目錄子資料夾或**自訂指定資料夾**）。
+- **本地圖片儲存路徑**：在編輯器中貼上截圖（\`Ctrl+V\`）或拖入圖片時，FoliaMD 會依「設定 → 編輯設定」中的規則自動儲存圖片並插入相對路徑連結（支援四種位置：目前筆記子資料夾、同層目錄、筆記庫根目錄子資料夾或**自訂指定資料夾**）。
 - **外部網路圖片一鍵本地化（支援分筆記庫手動 / 自動）**：點擊文件頂部工具列的 **「下載網路圖片」** 圖示，可將文件中的外部 \`http(s)\` 圖片並發下載至本地並自動替換為相對路徑（自動跳過程式碼區塊與內容去重）。支援全域設定與**依筆記庫單獨設定**「僅手動」或「自動（貼上含圖文字與儲存時自動下載）」。
 - **底部附件欄**：點擊頂部工具列迴紋針圖示可展開**底部附件欄**，即時列出目前筆記目錄下的圖片與附件，支援一鍵插入至正文、複製相對路徑或在檔案總管中顯示。
 
@@ -482,7 +482,7 @@ flowchart LR
 
 1. **雙向連結格式**：支援 \`[[目標筆記名]]\` 與標準相對路徑 \`[顯示名](路徑.md)\`，可在「設定 → 編輯設定」中設定預設插入格式。按住 <kbd>Ctrl</kbd> 點擊連結即可跳轉。
 2. **斷鏈即時提示**：如果 \`[[雙鏈]]\` 指向的筆記已被刪除或尚不存在，即時預覽會自動以暗紅虛線標出並提示。
-3. **重新命名自動同步引用**：在側邊欄重新命名筆記檔案後，Folia 會自動掃描筆記庫中引用該檔案的筆記，並彈窗讓你確認是否一鍵同步更新所有 \`[[雙鏈]]\` 與相對路徑連結（自動略過程式碼區塊內的文字）。
+3. **重新命名自動同步引用**：在側邊欄重新命名筆記檔案後，FoliaMD 會自動掃描筆記庫中引用該檔案的筆記，並彈窗讓你確認是否一鍵同步更新所有 \`[[雙鏈]]\` 與相對路徑連結（自動略過程式碼區塊內的文字）。
 4. **目錄大綱與錨點跳轉**：
    - 點擊頂欄大綱按鈕（或 <kbd>Ctrl+Shift+O</kbd>）展開右側目錄大綱，點擊標題平滑捲動定位。
    - 支援自訂錨點 \`### 章節標題 {#my-id}\`、\`[[#章節標題]]\`、\`[跳轉](#my-id)\` 以及 \`<a id="anchor"></a>\` 文件內跳轉。
@@ -509,11 +509,11 @@ flowchart LR
 - 在左側檔案樹右鍵任意檔案選擇「與目前分頁 Diff 比對」，或右鍵分頁選擇比對，即可開啟雙欄差異檢視。
 - 採用 **VS Code 風格高對比高亮**：左側刪除/舊內容為淡紅底色 + 深紅詞級高亮 + 紅色行號豎條，右側新增/新內容為淡綠底色 + 深綠詞級高亮 + 綠色行號豎條，缺失行採用 45° 斜紋佔位對齊。
 - 視窗頂欄顯示差異總數徽章，點擊 **↑ / ↓** 按鈕可在每一處差異之間一鍵跳轉。
-- 當你在外部程式修改了正在編輯的檔案時，Folia 會自動攔截覆蓋衝突並彈出 Diff 比對，讓你自由選擇「採用磁碟版本」或「保留目前編輯並寫入」。
+- 當你在外部程式修改了正在編輯的檔案時，FoliaMD 會自動攔截覆蓋衝突並彈出 Diff 比對，讓你自由選擇「採用磁碟版本」或「保留目前編輯並寫入」。
 
 ### 7.2 本地版本歷史（絕不污染筆記庫）
 - 自動儲存時預設每 **5 分鐘**記錄一條去重快照（間隔與單檔最大保留份數可在「設定 → 編輯設定」調整）；按 <kbd>Ctrl+S</kbd> 手動儲存會立即打點。
-- 所有快照僅存放於 Folia 應用程式資料目錄（可攜版為 \`data/history/\`），絕不向你的筆記庫寫入任何隱藏檔案。
+- 所有快照僅存放於 FoliaMD 應用程式資料目錄（可攜版為 \`data/history/\`），絕不向你的筆記庫寫入任何隱藏檔案。
 - 點擊編輯器頂欄的 **歷史時鐘圖示**，即可按時間軸檢視所有歷史版本，支援與目前版本 Diff 比對、預覽全文、複製舊版內容或一鍵還原（還原前會自動備份目前內容防止誤操作）。
 
 ---
@@ -562,28 +562,28 @@ flowchart LR
 ## 十一、常見問題 FAQ
 
 <details>
-<summary>Q1：為什麼我執行從 GitHub 下載的單檔 Folia.exe 後，同層目錄沒有產生 data 資料夾？</summary>
+<summary>Q1：為什麼我執行從 GitHub 下載的單檔 FoliaMD.exe 後，同層目錄沒有產生 data 資料夾？</summary>
 
-Folia 透過程式同層目錄是否存在 \`portable.txt\` 判斷執行模式：
+FoliaMD 透過程式同層目錄是否存在 \`portable.txt\` 判斷執行模式：
 - 下載 **Portable 可攜版 ZIP** 解壓後自帶 \`portable.txt\`，會自動在同層產生 \`data/\` 資料夾；
-- 若單獨執行安裝版或裸 \`Folia.exe\`（無 \`portable.txt\`），資料會自動儲存在系統應用程式資料目錄（Windows 為 \`%APPDATA%\\Folia\`）。只要在同層補建一個空的 \`portable.txt\` 檔案即可切換為可攜模式。
+- 若單獨執行安裝版或裸 \`FoliaMD.exe\`（無 \`portable.txt\`），資料會自動儲存在系統應用程式資料目錄（Windows 為 \`%APPDATA%\\FoliaMD\`）。只要在同層補建一個空的 \`portable.txt\` 檔案即可切換為可攜模式。
 
 </details>
 
 <details>
 <summary>Q2：本地版本歷史會不會在我的筆記庫裡產生隱藏檔案或佔用 Git 儲存庫？</summary>
 
-**絕對不會。** 所有歷史快照（及當機復原草稿）均存放於 Folia 獨立的應用程式資料目錄（可攜版為 \`data/history/\`，安裝版為 \`%APPDATA%\\Folia\\history\\\`），你的筆記庫資料夾始終保持 100% 乾淨。
+**絕對不會。** 所有歷史快照（及當機復原草稿）均存放於 FoliaMD 獨立的應用程式資料目錄（可攜版為 \`data/history/\`，安裝版為 \`%APPDATA%\\FoliaMD\\history\\\`），你的筆記庫資料夾始終保持 100% 乾淨。
 
 </details>
 `;
 
-const GUIDE_EN_US = `# Folia User Guide
+const GUIDE_EN_US = `# FoliaMD User Guide
 
 > [!TIP]
-> **Welcome to Folia!** This guide is itself a standard Markdown document: open the **Outline** panel on the right to jump to any section, press \`Ctrl+E\` to switch to Source Mode and inspect the raw syntax, or use the top-right Export menu to export it as HTML / PDF / Word.
+> **Welcome to FoliaMD!** This guide is itself a standard Markdown document: open the **Outline** panel on the right to jump to any section, press \`Ctrl+E\` to switch to Source Mode and inspect the raw syntax, or use the top-right Export menu to export it as HTML / PDF / Word.
 
-Folia is a **lightweight, zero-hidden-database, cross-platform** local Markdown note workbench. Every note you write is stored directly as a plain-text \`.md\` file inside your local folders — never creating \`.obsidian/\` or hidden database files — so you can freely edit or sync with any tool, Git, or cloud drive.
+FoliaMD is a **lightweight, zero-hidden-database, cross-platform** local Markdown note workbench. Every note you write is stored directly as a plain-text \`.md\` file inside your local folders — never creating \`.obsidian/\` or hidden database files — so you can freely edit or sync with any tool, Git, or cloud drive.
 
 ---
 
@@ -591,24 +591,24 @@ Folia is a **lightweight, zero-hidden-database, cross-platform** local Markdown 
 
 ### 1.1 Multiple Vaults & Display Aliases
 1. Click **Add Vault** at the bottom of the left sidebar to mount any local folder; you can mount multiple vaults across different paths at the same time.
-2. **Same-Named Folders**: Even if two vaults share the same folder name on different drives or paths (e.g. \`D:\\Notes\` and \`E:\\Notes\`), Folia mounts and distinguishes them cleanly.
-3. **Custom Display Aliases**: Right-click any vault header → **Rename Display Alias** to customize how it appears in Folia (UI-only; never renames the folder on disk). The context menu also lets you copy the vault's actual path in one click.
+2. **Same-Named Folders**: Even if two vaults share the same folder name on different drives or paths (e.g. \`D:\\Notes\` and \`E:\\Notes\`), FoliaMD mounts and distinguishes them cleanly.
+3. **Custom Display Aliases**: Right-click any vault header → **Rename Display Alias** to customize how it appears in FoliaMD (UI-only; never renames the folder on disk). The context menu also lets you copy the vault's actual path in one click.
 
 ### 1.2 Portable Mode vs. Standard Mode (Where Is Data Stored?)
 
-Folia automatically selects its data directory based on whether \`portable.txt\` exists next to \`Folia.exe\`:
+FoliaMD automatically selects its data directory based on whether \`portable.txt\` exists next to \`FoliaMD.exe\`:
 
 | Mode | Trigger | Config, Themes & History Location | Best For |
 | :--- | :--- | :--- | :--- |
-| **Portable Mode** | \`portable.txt\` exists next to \`Folia.exe\` | \`./data/\` next to the executable<br>(snapshots in \`data/history/\`) | USB drives, cloud-synced folders<br>Zero-install, zero system footprint |
-| **Installer / Single-EXE Mode** | No \`portable.txt\` next to executable | Windows: \`%APPDATA%\\Folia\`<br>macOS: \`~/Library/Application Support/Folia\`<br>Linux: \`~/.config/Folia\` | Dedicated primary workstation<br>Running a standalone \`Folia.exe\` |
+| **Portable Mode** | \`portable.txt\` exists next to \`FoliaMD.exe\` | \`./data/\` next to the executable<br>(snapshots in \`data/history/\`) | USB drives, cloud-synced folders<br>Zero-install, zero system footprint |
+| **Installer / Single-EXE Mode** | No \`portable.txt\` next to executable | Windows: \`%APPDATA%\\FoliaMD\`<br>macOS: \`~/Library/Application Support/FoliaMD\`<br>Linux: \`~/.config/FoliaMD\` | Dedicated primary workstation<br>Running a standalone \`FoliaMD.exe\` |
 
 > [!NOTE]
-> If you downloaded the standalone executable or installer from GitHub Releases and want Portable Mode, simply create an empty text file named \`portable.txt\` next to \`Folia.exe\` and restart Folia.
+> If you downloaded the standalone executable or installer from GitHub Releases and want Portable Mode, simply create an empty text file named \`portable.txt\` next to \`FoliaMD.exe\` and restart FoliaMD.
 
 ### 1.3 Single Instance & Session Restore
-- Only one main Folia instance runs at a time; launching again automatically focuses the existing window to prevent config conflicts.
-- Closing Folia saves window bounds/maximize state, open and pinned tabs, Live/Source mode, split direction, and split ratios for seamless resume on next launch.
+- Only one main FoliaMD instance runs at a time; launching again automatically focuses the existing window to prevent config conflicts.
+- Closing FoliaMD saves window bounds/maximize state, open and pinned tabs, Live/Source mode, split direction, and split ratios for seamless resume on next launch.
 
 ---
 
@@ -621,7 +621,7 @@ Folia automatically selects its data directory based on whether \`portable.txt\`
 - **Targeted Vault Refresh**: File watchers refresh only the affected vault automatically (ignoring build caches like \`node_modules\`, \`target\`, \`build_dir\`, \`__pycache__\`). To refresh manually, right-click the vault header → **Refresh Vault**.
 
 ### 2.2 Per-Vault / Per-Folder Sorting & Manual Reordering
-Folia lets you configure sorting independently for **each vault** and **any subfolder**, with child folders automatically inheriting their parent's sort rule:
+FoliaMD lets you configure sorting independently for **each vault** and **any subfolder**, with child folders automatically inheriting their parent's sort rule:
 
 | Sort Mode | Description |
 | :--- | :--- |
@@ -797,7 +797,7 @@ flowchart LR
 
 ### 7.2 Local Version History (Zero Vault Pollution)
 - Auto-saves deduplicated snapshots every **5 minutes** by default (interval & max versions configurable in **Settings → Editor Settings**), plus immediate snapshots on <kbd>Ctrl+S</kbd>.
-- Stored exclusively in Folia's app data folder (\`data/history/\` in Portable Mode) — never writes hidden files into your vault.
+- Stored exclusively in FoliaMD's app data folder (\`data/history/\` in Portable Mode) — never writes hidden files into your vault.
 - Click the **History clock icon** in the toolbar to browse the timeline, diff against current content, copy any version, or restore in one click (automatically backing up current content first).
 
 ---
@@ -816,7 +816,7 @@ Open the top-right **Export** dropdown menu to export in three formats:
 1. **Themes & Monochrome Mode**: Built-in light/dark themes, Monochrome reading mode, visual color picker, and **YAML theme** copy/paste/import/export.
 2. **4-Language Live Switching**: Simplified Chinese, Traditional Chinese, English, and Japanese — auto-detects system language and switches instantly without restarting.
 3. **Right-Click Mouse Gestures**: Hold right mouse button and drag in the editor to switch tabs, close tabs, toggle views, split panes, or jump top/bottom; record custom trajectories in **Settings → Shortcuts & Gestures**.
-4. **Custom Shortcuts & System Tray**: Rebind any global shortcut and optionally minimize or close Folia to the system tray (left-click tray icon to restore, right-click to quit).
+4. **Custom Shortcuts & System Tray**: Rebind any global shortcut and optionally minimize or close FoliaMD to the system tray (left-click tray icon to restore, right-click to quit).
 
 ---
 
@@ -846,28 +846,28 @@ Open the top-right **Export** dropdown menu to export in three formats:
 ## 11. FAQ
 
 <details>
-<summary>Q1: Why wasn't a data/ folder created next to Folia.exe when I ran the standalone download?</summary>
+<summary>Q1: Why wasn't a data/ folder created next to FoliaMD.exe when I ran the standalone download?</summary>
 
-Folia determines its mode by checking for \`portable.txt\` next to the executable:
-- The **Portable ZIP** includes \`portable.txt\` and automatically creates \`./data/\` next to \`Folia.exe\`.
-- The installer or standalone \`Folia.exe\` without \`portable.txt\` stores data in your OS app-data folder (\`%APPDATA%\\Folia\` on Windows). Simply create an empty \`portable.txt\` next to \`Folia.exe\` to enable Portable Mode.
+FoliaMD determines its mode by checking for \`portable.txt\` next to the executable:
+- The **Portable ZIP** includes \`portable.txt\` and automatically creates \`./data/\` next to \`FoliaMD.exe\`.
+- The installer or standalone \`FoliaMD.exe\` without \`portable.txt\` stores data in your OS app-data folder (\`%APPDATA%\\FoliaMD\` on Windows). Simply create an empty \`portable.txt\` next to \`FoliaMD.exe\` to enable Portable Mode.
 
 </details>
 
 <details>
 <summary>Q2: Does Local Version History create hidden files inside my note vault or Git repo?</summary>
 
-**Never.** All snapshots and crash-recovery drafts live exclusively inside Folia's own app-data directory (\`data/history/\` in Portable Mode or \`%APPDATA%\\Folia\\history\\\` in Standard Mode), keeping your vault 100% clean.
+**Never.** All snapshots and crash-recovery drafts live exclusively inside FoliaMD's own app-data directory (\`data/history/\` in Portable Mode or \`%APPDATA%\\FoliaMD\\history\\\` in Standard Mode), keeping your vault 100% clean.
 
 </details>
 `;
 
-const GUIDE_JA_JP = `# Folia 使い方ガイド
+const GUIDE_JA_JP = `# FoliaMD 使い方ガイド
 
 > [!TIP]
-> **Folia へようこそ！** このガイド自体が標準的な Markdown ドキュメントです。右側の **アウトライン** から各章へ素早く移動でき、\`Ctrl+E\` でソースモードに切り替えて記法を確認したり、右上の書き出しメニューから HTML / PDF / Word へ出力したりできます。
+> **FoliaMD へようこそ！** このガイド自体が標準的な Markdown ドキュメントです。右側の **アウトライン** から各章へ素早く移動でき、\`Ctrl+E\` でソースモードに切り替えて記法を確認したり、右上の書き出しメニューから HTML / PDF / Word へ出力したりできます。
 
-Folia は**軽量・ゼロデータベース・クロスプラットフォーム**なローカル Markdown ノートワークベンチです。すべてのノートは標準のプレーンテキスト \`.md\` ファイルとしてそのままフォルダに保存され、\`.obsidian/\` や隠しデータベースを一切作らないため、他のエディタ・Git・クラウド同期と自由に併用できます。
+FoliaMD は**軽量・ゼロデータベース・クロスプラットフォーム**なローカル Markdown ノートワークベンチです。すべてのノートは標準のプレーンテキスト \`.md\` ファイルとしてそのままフォルダに保存され、\`.obsidian/\` や隠しデータベースを一切作らないため、他のエディタ・Git・クラウド同期と自由に併用できます。
 
 ---
 
@@ -876,19 +876,19 @@ Folia は**軽量・ゼロデータベース・クロスプラットフォーム
 ### 1.1 複数ライブラリの登録と表示エイリアス
 1. サイドバー下部の **「ライブラリ追加」** から任意のローカルフォルダをいくつでも登録できます。
 2. **同名フォルダ対応**：別ドライブや別パスにある同名フォルダ（例：\`D:\\Notes\` と \`E:\\Notes\`）も同時に登録して正しく識別します。
-3. **表示エイリアス**：ライブラリ行を **右クリック → 表示エイリアスを変更** すると、ディスク上のフォルダ名を変えずに Folia 上の表示名だけを変更できます。実パスのワンクリックコピーにも対応しています。
+3. **表示エイリアス**：ライブラリ行を **右クリック → 表示エイリアスを変更** すると、ディスク上のフォルダ名を変えずに FoliaMD 上の表示名だけを変更できます。実パスのワンクリックコピーにも対応しています。
 
 ### 1.2 ポータブルモード vs 通常モード（データ保存先）
 
-Folia は \`Folia.exe\` と同じ階層に \`portable.txt\` が存在するかどうかで保存先を自動判定します：
+FoliaMD は \`FoliaMD.exe\` と同じ階層に \`portable.txt\` が存在するかどうかで保存先を自動判定します：
 
 | モード | 条件 | 設定・テーマ・履歴の保存先 | おすすめ用途 |
 | :--- | :--- | :--- | :--- |
-| **ポータブルモード** | \`Folia.exe\` と同階層に \`portable.txt\` がある | 実行ファイル同階層の \`data/\`<br>（履歴は \`data/history/\`） | USB メモリ持ち運び・クラウド同期<br>インストール不要で環境を汚さない |
-| **インストール / 単体版** | 同階層に \`portable.txt\` がない | Windows：\`%APPDATA%\\Folia\`<br>macOS：\`~/Library/Application Support/Folia\`<br>Linux：\`~/.config/Folia\` | メイン PC での常設利用<br>単体 \`Folia.exe\` を直接実行 |
+| **ポータブルモード** | \`FoliaMD.exe\` と同階層に \`portable.txt\` がある | 実行ファイル同階層の \`data/\`<br>（履歴は \`data/history/\`） | USB メモリ持ち運び・クラウド同期<br>インストール不要で環境を汚さない |
+| **インストール / 単体版** | 同階層に \`portable.txt\` がない | Windows：\`%APPDATA%\\FoliaMD\`<br>macOS：\`~/Library/Application Support/FoliaMD\`<br>Linux：\`~/.config/FoliaMD\` | メイン PC での常設利用<br>単体 \`FoliaMD.exe\` を直接実行 |
 
 > [!NOTE]
-> GitHub Release のインストール版や単体実行ファイルでも、\`Folia.exe\` と同じフォルダに空の \`portable.txt\` を作成して再起動すればポータブルモードへ切り替えられます。
+> GitHub Release のインストール版や単体実行ファイルでも、\`FoliaMD.exe\` と同じフォルダに空の \`portable.txt\` を作成して再起動すればポータブルモードへ切り替えられます。
 
 ### 1.3 単一インスタンス起動と状態復元
 - 同時起動は常に 1 インスタンスに制御され、再起動時は既存ウィンドウを前面表示します。
@@ -1125,18 +1125,18 @@ flowchart LR
 ## 11. よくある質問（FAQ）
 
 <details>
-<summary>Q1：GitHub からダウンロードした単体 Folia.exe を起動しても data フォルダが作成されないのはなぜですか？</summary>
+<summary>Q1：GitHub からダウンロードした単体 FoliaMD.exe を起動しても data フォルダが作成されないのはなぜですか？</summary>
 
-Folia は実行ファイルと同階層に \`portable.txt\` があるかで動作モードを切り替えます：
+FoliaMD は実行ファイルと同階層に \`portable.txt\` があるかで動作モードを切り替えます：
 - **ポータブル版 ZIP** には \`portable.txt\` が同梱されており、同階層に \`data/\` を自動生成します。
-- \`portable.txt\` がない場合は OS のアプリデータフォルダ（Windows は \`%APPDATA%\\Folia\`）に保存されます。同階層に空の \`portable.txt\` を置けばポータブルモードになります。
+- \`portable.txt\` がない場合は OS のアプリデータフォルダ（Windows は \`%APPDATA%\\FoliaMD\`）に保存されます。同階層に空の \`portable.txt\` を置けばポータブルモードになります。
 
 </details>
 
 <details>
 <summary>Q2：ローカルバージョン履歴はノート庫や Git リポジトリに隠しファイルを作りますか？</summary>
 
-**一切作りません。** スナップショットや復旧用下書きはすべて Folia 専用のアプリデータ領域（ポータブル版は \`data/history/\`）に保存され、ノート庫は常にクリーンな状態を保ちます。
+**一切作りません。** スナップショットや復旧用下書きはすべて FoliaMD 専用のアプリデータ領域（ポータブル版は \`data/history/\`）に保存され、ノート庫は常にクリーンな状態を保ちます。
 
 </details>
 `;
@@ -1144,12 +1144,12 @@ Folia は実行ファイルと同階層に \`portable.txt\` があるかで動�
 export function getUserGuideMarkdown(locale: ResolvedLocale): UserGuideDocument {
   switch (locale) {
     case "zh-TW":
-      return { title: "Folia 使用說明.md", content: GUIDE_ZH_TW };
+      return { title: "FoliaMD 使用說明.md", content: GUIDE_ZH_TW };
     case "en-US":
-      return { title: "Folia User Guide.md", content: GUIDE_EN_US };
+      return { title: "FoliaMD User Guide.md", content: GUIDE_EN_US };
     case "ja-JP":
-      return { title: "Folia ユーザーガイド.md", content: GUIDE_JA_JP };
+      return { title: "FoliaMD ユーザーガイド.md", content: GUIDE_JA_JP };
     default:
-      return { title: "Folia 使用说明.md", content: GUIDE_ZH_CN };
+      return { title: "FoliaMD 使用说明.md", content: GUIDE_ZH_CN };
   }
 }

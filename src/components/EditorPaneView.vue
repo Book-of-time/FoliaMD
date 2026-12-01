@@ -1094,8 +1094,8 @@ defineExpose({ scrollTop, scrollBottom, openFindBar });
       <div v-if="!activeTab" class="welcome-state">
         <div class="welcome-card">
           <div class="welcome-hero">
-            <img src="/logo.svg" alt="Folia" class="welcome-icon" />
-            <div class="welcome-logo">Folia</div>
+            <img src="/logo.svg" alt="FoliaMD" class="welcome-icon" />
+            <div class="welcome-logo">FoliaMD</div>
           </div>
           <p class="welcome-sub">{{ t("app.tagline") }}</p>
           <div class="welcome-actions">

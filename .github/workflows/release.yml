@@ -78,7 +78,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: v__VERSION__
-          releaseName: "Folia v__VERSION__"
+          releaseName: "FoliaMD v__VERSION__"
           releaseBody: ${{ steps.release_notes.outputs.body }}
           releaseDraft: false
           prerelease: false
@@ -93,16 +93,16 @@ jobs:
           $pkg = Get-Content package.json -Raw | ConvertFrom-Json
           $ver = $pkg.version
           $tag = "v$ver"
-          $stageDir = "Folia_${ver}_x64-portable"
+          $stageDir = "FoliaMD_${ver}_x64-portable"
           $zipName = "${stageDir}.zip"
 
           New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
-          Copy-Item "src-tauri\target\release\folia.exe" "$stageDir\Folia.exe"
+          Copy-Item "src-tauri\target\release\folia.exe" "$stageDir\FoliaMD.exe"
           if (Test-Path "src-tauri\target\release\WebView2Loader.dll") {
             Copy-Item "src-tauri\target\release\WebView2Loader.dll" "$stageDir\"
           }
           Copy-Item "LICENSE" "$stageDir\LICENSE"
-          "Folia Portable Mode Marker`r`nKeep this file next to Folia.exe to store configuration and crash-recovery drafts in ./data instead of %APPDATA%\Folia." | Set-Content -Path "$stageDir\portable.txt" -Encoding UTF8
+          "FoliaMD Portable Mode Marker`r`nKeep this file next to FoliaMD.exe to store configuration, history, and WebView2 data in ./data instead of %APPDATA%\FoliaMD." | Set-Content -Path "$stageDir\portable.txt" -Encoding UTF8
 
           Compress-Archive -Path "$stageDir\*" -DestinationPath $zipName -Force
           gh release upload $tag $zipName --clobber

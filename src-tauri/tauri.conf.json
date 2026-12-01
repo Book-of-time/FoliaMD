@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Folia",
-  "version": "0.1.4",
-  "identifier": "com.folia.notes",
+  "productName": "FoliaMD",
+  "version": "0.1.5",
+  "identifier": "com.foliamd.app",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://127.0.0.1:1420",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Folia",
+        "title": "FoliaMD",
         "width": 1280,
         "height": 820,
         "minWidth": 820,
@@ -21,7 +21,8 @@
         "resizable": true,
         "fullscreen": false,
         "decorations": false,
-        "visible": false
+        "visible": false,
+        "create": false
       }
     ],
     "security": {

@@ -71,7 +71,7 @@ export function extractChangelogSection(changelogMarkdown, targetVersion) {
   if (!matched) {
     return {
       version: normalizedTarget,
-      content: "- 本次更新详情请见仓库 [CHANGELOG.md](https://github.com/harry10086/Folia/blob/main/CHANGELOG.md)。",
+      content: "- 本次更新详情请见仓库 [CHANGELOG.md](https://github.com/harry10086/FoliaMD/blob/main/CHANGELOG.md)。",
       fallbackUsed: true,
     };
   }
@@ -111,7 +111,7 @@ export function extractChangelogSection(changelogMarkdown, targetVersion) {
 export function buildReleaseBody(version, changelogContent) {
   const cleanVer = String(version).replace(/^v/i, "").trim();
   return [
-    `## Folia v${cleanVer}`,
+    `## FoliaMD v${cleanVer}`,
     "",
     "轻量简洁、零隐藏数据库的跨平台 Markdown 笔记工作台。",
     "",
@@ -119,14 +119,14 @@ export function buildReleaseBody(version, changelogContent) {
     "",
     changelogContent,
     "",
-    "完整更新记录见仓库 [CHANGELOG.md](https://github.com/harry10086/Folia/blob/main/CHANGELOG.md)。",
+    "完整更新记录见仓库 [CHANGELOG.md](https://github.com/harry10086/FoliaMD/blob/main/CHANGELOG.md)。",
     "",
     "### 下载说明",
     "- **Windows (x64)**：",
-    `  - 便携版（免安装解压即用，配置保存在程序目录 \`data/\`）：下载 \`Folia_${cleanVer}_x64-portable.zip\``,
+    `  - 便携版（免安装解压即用，配置与 WebView2 缓存全部保存在程序目录 \`data/\`）：下载 \`FoliaMD_${cleanVer}_x64-portable.zip\``,
     "  - 安装版：下载 `.exe`（NSIS 安装包）或 `.msi`",
-    "  > Folia.exe 同级目录有 portable.txt：启用便携模式，自动在 .exe 同级生成并读写 data/",
-    "  > Folia.exe 同级目录没有 portable.txt：自动读写 %APPDATA%\\Folia",
+    "  > FoliaMD.exe 同级目录有 portable.txt：启用便携模式，自动在 .exe 同级生成并读写 data/",
+    "  > FoliaMD.exe 同级目录没有 portable.txt：自动读写 %APPDATA%\\FoliaMD",
     "- **macOS**：Apple Silicon（M1/M2/M3/M4）下载 `aarch64.dmg`；Intel 芯片下载 `x64.dmg`",
     "- **Linux (x64)**：下载 `.AppImage`、`.deb` 或 `.rpm`",
     "",

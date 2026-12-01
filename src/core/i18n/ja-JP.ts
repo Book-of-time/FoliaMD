@@ -2,7 +2,7 @@ import type { Messages } from "./zh-CN";
 
 export const jaJP: Messages = {
   app: {
-    windowTitle: "Folia",
+    windowTitle: "FoliaMD",
     tagline: "軽量・シンプル・データベース不要の Markdown ノートワークベンチ",
     aboutDesc: "ローカルフォルダ優先・隠しデータベース不要の軽量クロスプラットフォーム Markdown ノートアプリ。",
     recoveryBanner: "前回の未保存ドラフトが {count} 件見つかりました：",
@@ -386,7 +386,7 @@ export const jaJP: Messages = {
     visualSaveTip: "微調整した配色を新しいカスタムテーマとして保存できます",
     resetTweaks: "微調整をリセット",
     saveAsNewTheme: "新規テーマとして保存",
-    yamlPlaceholder: "Folia テーマ YAML を貼り付けまたは入力...",
+    yamlPlaceholder: "FoliaMD テーマ YAML を貼り付けまたは入力...",
     yamlTipPrefix: "対応キー：",
     yamlTipSuffix: "（未指定項目は自動補完）",
     updateCurrentTheme: "現在のテーマを更新",
@@ -489,7 +489,7 @@ export const jaJP: Messages = {
     cursorBlock: "ブロック",
     cursorUnderline: "下線",
     termHint: "サイドバーのライブラリ行にあるターミナルアイコンからそのフォルダで起動できます（Ctrl+Shift+C / V 対応）。",
-    aboutSection: "Folia について",
+    aboutSection: "FoliaMD について",
     author: "作者",
     currentVersion: "現在のバージョン",
     license: "ライセンス",
