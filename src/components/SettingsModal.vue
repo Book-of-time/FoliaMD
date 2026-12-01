@@ -13,16 +13,13 @@ import {
   RefreshCw,
   ExternalLink,
   CheckCircle2,
-  Download,
-  Upload,
-  Copy,
-  ClipboardPaste,
   Code2,
   Save,
   AlertCircle,
   BookOpen,
   FolderOpen,
 } from "lucide-vue-next";
+import FontPicker from "./FontPicker.vue";
 import { LIGHT_THEMES, DARK_THEMES, type ThemePalette } from "@/core/theme/themes";
 import {
   CUSTOM_COLOR_FIELDS,
@@ -114,6 +111,40 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+const systemFonts = ref<string[]>([]);
+
+const RECOMMENDED_UI_FONTS = [
+  "Microsoft YaHei",
+  "Microsoft YaHei UI",
+  "Segoe UI",
+  "PingFang SC",
+  "Noto Sans SC",
+  "Source Han Sans SC",
+  "LXGW WenKai",
+  "LXGW WenKai Screen",
+  "DengXian",
+  "SimSun",
+  "KaiTi",
+  "Inter",
+  "Helvetica Neue",
+  "Arial",
+];
+
+const RECOMMENDED_MONO_FONTS = [
+  "Cascadia Code",
+  "Cascadia Mono",
+  "Consolas",
+  "JetBrains Mono",
+  "Fira Code",
+  "Sarasa Mono SC",
+  "LXGW WenKai Mono",
+  "Maple Mono",
+  "Source Code Pro",
+  "SF Mono",
+  "Menlo",
+  "Courier New",
+];
+
 watch(
   () => props.open,
   async (isOpen) => {
@@ -122,6 +153,13 @@ watch(
       if (detectedShells.value.length === 0) {
         try {
           detectedShells.value = await ipc.terminalListShells();
+        } catch {
+          // ignore
+        }
+      }
+      if (systemFonts.value.length === 0) {
+        try {
+          systemFonts.value = await ipc.listSystemFonts();
         } catch {
           // ignore
         }
@@ -150,7 +188,6 @@ const yamlDraft = ref("");
 const yamlError = ref<string | null>(null);
 const yamlFeedback = ref<string | null>(null);
 const editingCustomThemeId = ref<string | null>(null);
-const yamlFileInputRef = ref<HTMLInputElement | null>(null);
 let feedbackTimer: ReturnType<typeof setTimeout> | null = null;
 
 function flashYamlFeedback(msg: string) {
@@ -265,84 +302,6 @@ function handleSaveVisualAsNewTheme() {
   editingCustomThemeId.value = newTheme.id;
   yamlDraft.value = serializeThemeToYaml(newTheme);
   flashYamlFeedback(t("settings.yamlMsgSaved", { name: newTheme.name }));
-}
-
-async function handleCopyYaml() {
-  const text = themeEditorMode.value === "yaml" && yamlDraft.value.trim()
-    ? yamlDraft.value
-    : serializeThemeToYaml(effectivePalette.value);
-  try {
-    await navigator.clipboard.writeText(text);
-    flashYamlFeedback(t("settings.yamlMsgCopied"));
-  } catch {
-    yamlError.value = t("settings.yamlMsgCopyErr");
-  }
-}
-
-async function handlePasteYaml() {
-  try {
-    const text = await navigator.clipboard.readText();
-    if (!text.trim()) {
-      yamlError.value = t("settings.yamlMsgEmptyClip");
-      return;
-    }
-    themeEditorMode.value = "yaml";
-    yamlDraft.value = text;
-    const parsed = parseThemeYaml(text);
-    if (!parsed.ok) {
-      yamlError.value = parsed.error;
-    } else {
-      yamlError.value = null;
-      flashYamlFeedback(t("settings.yamlMsgPasted", { name: parsed.theme.name }));
-    }
-  } catch {
-    themeEditorMode.value = "yaml";
-    yamlError.value = t("settings.yamlMsgPasteErr");
-  }
-}
-
-function triggerImportYamlFile() {
-  yamlFileInputRef.value?.click();
-}
-
-async function handleImportYamlFile(e: Event) {
-  const input = e.target as HTMLInputElement;
-  const file = input.files?.[0];
-  input.value = "";
-  if (!file) return;
-  try {
-    const text = await file.text();
-    themeEditorMode.value = "yaml";
-    yamlDraft.value = text;
-    const parsed = parseThemeYaml(text);
-    if (!parsed.ok) {
-      yamlError.value = parsed.error;
-      return;
-    }
-    yamlError.value = null;
-    settings.saveCustomTheme(parsed.theme);
-    editingCustomThemeId.value = parsed.theme.id;
-    yamlDraft.value = serializeThemeToYaml(parsed.theme);
-    flashYamlFeedback(t("settings.yamlMsgImported", { name: parsed.theme.name }));
-  } catch {
-    yamlError.value = t("settings.yamlMsgImportErr");
-  }
-}
-
-function handleExportYamlFile() {
-  const cur = effectivePalette.value;
-  const text = themeEditorMode.value === "yaml" && yamlDraft.value.trim()
-    ? yamlDraft.value
-    : serializeThemeToYaml(cur);
-  const safeName = (cur.name || "folia-theme").replace(/[\\/:*?"<>|]+/g, "-").trim();
-  const blob = new Blob([text], { type: "text/yaml;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `${safeName}.yaml`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-  flashYamlFeedback(t("settings.yamlMsgExported", { name: safeName }));
 }
 
 function handleDeleteCustomTheme(id: string) {
@@ -626,28 +585,6 @@ onBeforeUnmount(() => {
                     <Code2 :size="12" /> {{ t("settings.yamlEdit") }}
                   </button>
                 </div>
-
-                <div class="theme-io-actions">
-                  <button class="mini-action-btn" @click="handleCopyYaml" :title="t('settings.copyYamlTip')">
-                    <Copy :size="12" /> {{ t("common.copy") }}
-                  </button>
-                  <button class="mini-action-btn" @click="handlePasteYaml" :title="t('settings.pasteYamlTip')">
-                    <ClipboardPaste :size="12" /> {{ t("common.paste") }}
-                  </button>
-                  <button class="mini-action-btn" @click="triggerImportYamlFile" :title="t('settings.importYamlTip')">
-                    <Upload :size="12" /> {{ t("common.import") }}
-                  </button>
-                  <button class="mini-action-btn" @click="handleExportYamlFile" :title="t('settings.exportYamlTip')">
-                    <Download :size="12" /> {{ t("common.export") }}
-                  </button>
-                  <input
-                    ref="yamlFileInputRef"
-                    type="file"
-                    accept=".yaml,.yml,.txt"
-                    style="display: none"
-                    @change="handleImportYamlFile"
-                  />
-                </div>
               </div>
 
               <!-- Visual Color Picker Grid -->
@@ -731,12 +668,32 @@ onBeforeUnmount(() => {
 
             <div class="form-row">
               <span class="row-label">{{ t("settings.uiFont") }}</span>
-              <input v-model="settings.state.uiFont" :placeholder="t('settings.uiFontPlaceholder')" class="pill-input" />
+              <FontPicker
+                v-model="settings.state.uiFont"
+                :fonts="systemFonts"
+                :recommended="RECOMMENDED_UI_FONTS"
+                :default-label="t('settings.fontDefault')"
+                :recommended-label="t('settings.fontRecommended')"
+                :installed-label="t('settings.fontInstalled')"
+                :search-placeholder="t('settings.fontSearchPlaceholder')"
+                :use-custom-label="t('settings.fontUseCustom')"
+                :empty-label="t('settings.fontEmpty')"
+              />
             </div>
 
             <div class="form-row">
               <span class="row-label">{{ t("settings.editorFont") }}</span>
-              <input v-model="settings.state.editorFont" :placeholder="t('settings.editorFontPlaceholder')" class="pill-input" />
+              <FontPicker
+                v-model="settings.state.editorFont"
+                :fonts="systemFonts"
+                :recommended="RECOMMENDED_MONO_FONTS"
+                :default-label="t('settings.fontDefault')"
+                :recommended-label="t('settings.fontRecommended')"
+                :installed-label="t('settings.fontInstalled')"
+                :search-placeholder="t('settings.fontSearchPlaceholder')"
+                :use-custom-label="t('settings.fontUseCustom')"
+                :empty-label="t('settings.fontEmpty')"
+              />
             </div>
 
             <div class="form-row">
@@ -1082,10 +1039,16 @@ onBeforeUnmount(() => {
 
             <div class="form-row">
               <span class="row-label">{{ t("settings.termFont") }}</span>
-              <input
+              <FontPicker
                 v-model="settings.state.terminalFont"
-                placeholder="Cascadia Mono, Consolas, JetBrains Mono, monospace"
-                class="pill-input"
+                :fonts="systemFonts"
+                :recommended="RECOMMENDED_MONO_FONTS"
+                :default-label="t('settings.fontDefault')"
+                :recommended-label="t('settings.fontRecommended')"
+                :installed-label="t('settings.fontInstalled')"
+                :search-placeholder="t('settings.fontSearchPlaceholder')"
+                :use-custom-label="t('settings.fontUseCustom')"
+                :empty-label="t('settings.fontEmpty')"
               />
             </div>
 

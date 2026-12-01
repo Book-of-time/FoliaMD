@@ -35,6 +35,7 @@ import {
   FolderTree,
   Folder,
   FolderOpen,
+  FileUp,
 } from "lucide-vue-next";
 import FileTreeNode from "./FileTreeNode.vue";
 import { ipc, parseIpcError, type FileNode, type LineEnding, type SearchMatch } from "@/core/ipc/client";
@@ -78,6 +79,7 @@ const treeScrollRef = ref<HTMLDivElement | null>(null);
 // Highlight the workspace associated with the active tab (note, HTML, image, or terminal)
 const activeWorkspaceId = computed<string | null>(() => {
   const tab = tabsStore.activeTab;
+  if (tab?.isExternal || tab?.isVirtual) return null;
   if (tab?.workspaceId) return tab.workspaceId;
   if (tab?.path) return wsStore.findWorkspaceForPath(tab.path)?.id ?? null;
   if (wsStore.selectedPath) return wsStore.findWorkspaceForPath(wsStore.selectedPath)?.id ?? null;
@@ -1467,10 +1469,17 @@ async function handleDropMove(payload: { srcPath: string; destDir: string }) {
       </div>
     </div>
 
-    <!-- Bottom-left Obsidian-style Footer: Settings at far bottom-left + Add Folder -->
+    <!-- Bottom-left Obsidian-style Footer: Settings + Open External File + Add Folder -->
     <div class="sidebar-footer">
       <button class="footer-icon-btn" @click="emit('open-settings')" :data-tip="t('sidebar.settingsTip')">
         <Settings :size="16" />
+      </button>
+      <button
+        class="footer-icon-btn"
+        @click="tabsStore.pickAndOpenExternalFiles()"
+        :data-tip="t('sidebar.openExternalFileTip')"
+      >
+        <FileUp :size="15" />
       </button>
       <button class="add-ws-btn" @click="wsStore.pickAndAddWorkspace()" :data-tip="t('sidebar.addWorkspaceTip')">
         <Plus :size="14" /><span>{{ t("sidebar.addWorkspaceBtn") }}</span>

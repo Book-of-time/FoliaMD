@@ -550,12 +550,17 @@ defineExpose({ scrollTop, scrollBottom, openFindBar });
           @click="handleTabClick(tab, $event)"
           @contextmenu="openTabContextMenu(tab, $event)"
           @mousedown.middle.prevent="tabsStore.closeTab(pane.id, tab.id)"
-          :data-tip="`${tab.path}\n按住拖动排序或拖至编辑区边缘分栏 · Ctrl+点击多选合并分栏 · 右键固定`"
+          :data-tip="
+            tab.isExternal
+              ? `${tab.path}\n${t('editor.externalTabTip')}`
+              : `${tab.path}\n按住拖动排序或拖至编辑区边缘分栏 · Ctrl+点击多选合并分栏 · 右键固定`
+          "
         >
           <span v-if="getSplitSelectionOrder(tab.id) > 0" class="split-order-badge">
             {{ getSplitSelectionOrder(tab.id) }}
           </span>
           <TerminalIcon v-if="tab.kind === 'terminal'" :size="13" class="tab-term-ico" />
+          <ExternalLink v-else-if="tab.isExternal" :size="12" class="tab-external-ico" />
           <span v-if="tab.dirty" class="dirty-dot" />
           <span class="tab-title">{{ tabsStore.getDisplayTabTitle(tab) }}</span>
 
@@ -1097,6 +1102,9 @@ defineExpose({ scrollTop, scrollBottom, openFindBar });
             <button class="welcome-btn primary" @click="wsStore.pickAndAddWorkspace()">
               <FolderOpen :size="16" /> {{ t("sidebar.openFolderBtn") }}
             </button>
+            <button class="welcome-btn" @click="tabsStore.pickAndOpenExternalFiles(pane.id)">
+              <FileText :size="16" /> {{ t("sidebar.openExternalFileBtn") }}
+            </button>
           </div>
           <div v-if="tabsStore.recentFiles.length > 0" class="welcome-recent">
             <div class="wr-title">{{ t("sidebar.recentTitle") }}</div>
@@ -1135,6 +1143,9 @@ defineExpose({ scrollTop, scrollBottom, openFindBar });
           <template v-else>{{ activeTab.kind.toUpperCase() }}</template>
         </span>
         <template v-if="activeTab.kind !== 'terminal'">
+          <span v-if="activeTab.isExternal" class="status-external-chip" :title="activeTab.path">
+            {{ t("editor.statusExternalBadge") }}
+          </span>
           <span v-if="activeTab.dirty" class="status-dirty">{{ t("editor.statusUnsaved") }}</span>
           <span v-else class="status-saved">{{ t("editor.statusSaved") }}</span>
         </template>
@@ -1433,6 +1444,16 @@ defineExpose({ scrollTop, scrollBottom, openFindBar });
 
 .dirty-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
 .tab-term-ico { color: var(--accent); flex-shrink: 0; }
+.tab-external-ico { color: var(--text-muted); flex-shrink: 0; opacity: 0.85; }
+.tab-item.active .tab-external-ico { color: var(--accent); opacity: 0.9; }
+.status-external-chip {
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 600;
+}
 .tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 
 /* Larger, clearer tab close button & pin indicator */

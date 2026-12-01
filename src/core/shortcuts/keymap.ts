@@ -14,6 +14,7 @@ export function getShortcutLabel(id: string): string {
 export const DEFAULT_SHORTCUTS: ShortcutBinding[] = [
   { id: "save", label: "保存当前文件", combo: "Mod+S" },
   { id: "newNote", label: "新建笔记", combo: "Mod+N" },
+  { id: "openExternalFile", label: "打开外部文件", combo: "Mod+O" },
   { id: "closeTab", label: "关闭当前标签页", combo: "Mod+W" },
   { id: "find", label: "在当前文档中查找", combo: "Mod+F" },
   { id: "replace", label: "在当前文档中替换", combo: "Mod+H" },

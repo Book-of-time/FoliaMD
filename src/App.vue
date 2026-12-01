@@ -23,6 +23,7 @@ import { useWorkspaceStore, isValidSortOrder, type SortOrder } from "@/stores/wo
 import { useTabsStore, type SavedWorkspaceLayout } from "@/stores/tabs";
 import { destroyAllTerminalInstances } from "@/core/terminal/terminalRegistry";
 import { useI18n } from "@/core/i18n";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 
 const { t } = useI18n();
@@ -207,8 +208,11 @@ function handleAutoHideChanged(enabled: boolean) {
 let resizingSidebar = false;
 let unlistenExternal: UnlistenFn | null = null;
 let unlistenTree: UnlistenFn | null = null;
+let unlistenOpenFiles: UnlistenFn | null = null;
+let unlistenDragDrop: UnlistenFn | null = null;
 let treeRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 let gestureCtrl: MouseGestureController | null = null;
+const externalDropHover = ref(false);
 
 function setPaneRef(id: string, el: unknown) {
   paneRefs.value[id] = el as InstanceType<typeof EditorPaneView> | null;
@@ -220,14 +224,16 @@ async function persistFullConfig() {
     const serializablePanes = tabsStore.panes
       .map((pane) => {
         const tabs = pane.tabs
-          .filter((t) => t.kind !== "terminal" && !t.isVirtual)
+          .filter((t) => t.kind !== "terminal" && !t.isVirtual && !t.isExternal)
           .map((t) => ({
             path: t.path,
             workspaceId: t.workspaceId,
             pinned: t.pinned,
             editMode: t.editMode,
           }));
-        const activeTab = pane.tabs.find((t) => t.id === pane.activeTabId && t.kind !== "terminal" && !t.isVirtual);
+        const activeTab = pane.tabs.find(
+          (t) => t.id === pane.activeTabId && t.kind !== "terminal" && !t.isVirtual && !t.isExternal
+        );
         return {
           activePath: activeTab?.path ?? tabs[tabs.length - 1]?.path ?? null,
           tabs,
@@ -490,6 +496,9 @@ function handleGlobalKeydown(e: KeyboardEvent) {
         case "newNote":
           void handleQuickNewNote();
           break;
+        case "openExternalFile":
+          void tabsStore.pickAndOpenExternalFiles();
+          break;
         case "closeTab":
           if (tabsStore.activeTab) void tabsStore.closeTab(tabsStore.activeTab.paneId, tabsStore.activeTab.id);
           break;
@@ -636,6 +645,40 @@ onMounted(async () => {
   if (isTauriRuntime()) {
     const pendingTreePaths = new Set<string>();
     unlistenExternal = await ipc.onExternalFileChanged((ev) => void tabsStore.handleExternalFileEvent(ev));
+    unlistenOpenFiles = await ipc.onOpenExternalFiles((paths) => {
+      if (paths.length > 0) void tabsStore.openExternalPaths(paths);
+    });
+    try {
+      let lastDropSig = "";
+      let lastDropAt = 0;
+      unlistenDragDrop = await getCurrentWebview().onDragDropEvent((event) => {
+        if (event.payload.type === "over") {
+          externalDropHover.value = true;
+        } else if (event.payload.type === "drop") {
+          externalDropHover.value = false;
+          const seen = new Set<string>();
+          const uniquePaths: string[] = [];
+          for (const raw of event.payload.paths ?? []) {
+            const key = raw.replace(/\\/g, "/").toLowerCase();
+            if (!seen.has(key)) {
+              seen.add(key);
+              uniquePaths.push(raw);
+            }
+          }
+          const sig = uniquePaths.map((p) => p.replace(/\\/g, "/").toLowerCase()).join("|");
+          const now = Date.now();
+          if (uniquePaths.length > 0 && !(sig === lastDropSig && now - lastDropAt < 300)) {
+            lastDropSig = sig;
+            lastDropAt = now;
+            void tabsStore.openExternalPaths(uniquePaths);
+          }
+        } else {
+          externalDropHover.value = false;
+        }
+      });
+    } catch {
+      // ignore if drag-drop listener unsupported
+    }
     unlistenTree = await ipc.onTreeChanged((ev) => {
       for (const p of ev.paths ?? []) pendingTreePaths.add(p);
       if (treeRefreshTimer) clearTimeout(treeRefreshTimer);
@@ -652,6 +695,12 @@ onMounted(async () => {
   }
 
   await hydrateApp();
+  if (isTauriRuntime()) {
+    const cliFiles = await ipc.takePendingOpenFiles().catch(() => []);
+    if (cliFiles.length > 0) {
+      await tabsStore.openExternalPaths(cliFiles);
+    }
+  }
   await nextTick();
   if (isTauriRuntime()) {
     // Use a fast timer fallback alongside rAF because hidden Windows WebView2
@@ -683,6 +732,8 @@ onBeforeUnmount(() => {
   gestureCtrl?.unmount();
   unlistenExternal?.();
   unlistenTree?.();
+  unlistenOpenFiles?.();
+  unlistenDragDrop?.();
   destroyAllTerminalInstances();
   void persistFullConfig();
 });
@@ -813,6 +864,11 @@ onBeforeUnmount(() => {
         :style="{ left: `${tabDragState.clientX + 12}px`, top: `${tabDragState.clientY + 10}px` }"
       >
         {{ tabDragState.title }}
+      </div>
+
+      <!-- Subtle OS File Drag-Drop Overlay -->
+      <div v-if="externalDropHover" class="os-drop-overlay">
+        <div class="os-drop-card">{{ t("app.dropExternalHint") }}</div>
       </div>
     </Teleport>
   </div>
@@ -1039,5 +1095,26 @@ onBeforeUnmount(() => {
 .toast-leave-to {
   opacity: 0;
   transform: translate(-50%, 8px);
+}
+.os-drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9400;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border: 2px dashed var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.os-drop-card {
+  padding: 12px 22px;
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  border: 1px solid var(--accent);
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 600;
+  box-shadow: var(--shadow-md);
 }
 </style>

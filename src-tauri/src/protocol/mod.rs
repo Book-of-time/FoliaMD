@@ -21,6 +21,7 @@ const COMMON_ASSET_DIRS: &[&str] = &[
 pub fn handle_asset_request(
     request: Request<Vec<u8>>,
     workspace_roots: &Arc<RwLock<Vec<PathBuf>>>,
+    standalone_roots: &Arc<RwLock<Vec<PathBuf>>>,
 ) -> Response<Vec<u8>> {
     let raw_uri_path = request.uri().path();
     let decoded = match percent_decode_str(raw_uri_path).decode_utf8() {
@@ -32,7 +33,12 @@ pub fn handle_asset_request(
     let fs_path_str = normalize_protocol_path(&decoded);
     let requested = PathBuf::from(&fs_path_str);
 
-    let roots = workspace_roots.read().clone();
+    let mut roots = workspace_roots.read().clone();
+    for s in standalone_roots.read().iter() {
+        if !roots.contains(s) {
+            roots.push(s.clone());
+        }
+    }
     let resolved = resolve_asset_path(&requested, note_path.as_deref(), &roots);
 
     let Some(canon) = resolved else {

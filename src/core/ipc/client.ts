@@ -338,6 +338,11 @@ export const ipc = {
     return invoke<Record<string, unknown> | null>("load_app_config");
   },
 
+  listSystemFonts(): Promise<string[]> {
+    if (!isTauriRuntime()) return Promise.resolve([]);
+    return invoke<string[]>("list_system_fonts");
+  },
+
   saveAppConfig(configData: Record<string, unknown>): Promise<void> {
     return invoke<void>("save_app_config", { configData });
   },
@@ -373,6 +378,38 @@ export const ipc = {
   async pickFolderDialog(title = "选择笔记文件夹"): Promise<string | null> {
     const selected = await open({ directory: true, multiple: false, title });
     return typeof selected === "string" ? selected : null;
+  },
+
+  async pickOpenExternalFilesDialog(title = "打开外部文件"): Promise<string[]> {
+    const selected = await open({
+      directory: false,
+      multiple: true,
+      title,
+      filters: [
+        { name: "Markdown / 文本", extensions: ["md", "markdown", "mdown", "mkd", "txt"] },
+        { name: "HTML / 图片 / PDF", extensions: ["html", "htm", "png", "jpg", "jpeg", "webp", "svg", "gif", "pdf"] },
+        { name: "所有文件", extensions: ["*"] },
+      ],
+    });
+    if (Array.isArray(selected)) return selected.filter((p): p is string => typeof p === "string");
+    if (typeof selected === "string") return [selected];
+    return [];
+  },
+
+  registerStandaloneFiles(paths: string[]): Promise<string[]> {
+    if (!isTauriRuntime()) return Promise.resolve([]);
+    return invoke<string[]>("register_standalone_files", { paths });
+  },
+
+  takePendingOpenFiles(): Promise<string[]> {
+    if (!isTauriRuntime()) return Promise.resolve([]);
+    return invoke<string[]>("take_pending_open_files");
+  },
+
+  onOpenExternalFiles(cb: (paths: string[]) => void): Promise<UnlistenFn> {
+    return listen<string[]>("folia://open-files", (e) => {
+      if (Array.isArray(e.payload)) cb(e.payload);
+    });
   },
 
   async pickSaveHtmlDialog(defaultName: string): Promise<string | null> {

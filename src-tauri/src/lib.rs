@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{Manager, WindowEvent};
+use tauri::{Emitter, Manager, WindowEvent};
 use terminal::TerminalManager;
 use watcher::{SelfWriteGuard, WatcherService};
 
@@ -133,10 +133,45 @@ fn load_initial_tray_behavior(app_data_dir: &std::path::Path) -> TrayBehavior {
     TrayBehavior::default()
 }
 
+fn extract_file_args(args: &[String], cwd: Option<&str>) -> Vec<String> {
+    let base_dir = cwd
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::current_dir().ok());
+
+    let mut out = Vec::new();
+    for raw in args.iter().skip(1) {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.starts_with('-') {
+            continue;
+        }
+        let mut p = PathBuf::from(trimmed);
+        if p.is_relative() {
+            if let Some(ref base) = base_dir {
+                p = base.join(&p);
+            }
+        }
+        if p.is_file() {
+            if let Ok(canon) = fs::canonicalize_clean(&p) {
+                let s = fs::path_to_string(&canon);
+                if !out.contains(&s) {
+                    out.push(s);
+                }
+            }
+        }
+    }
+    out
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let workspace_roots: Arc<RwLock<Vec<PathBuf>>> = Arc::new(RwLock::new(Vec::new()));
+    let standalone_roots: Arc<RwLock<Vec<PathBuf>>> = Arc::new(RwLock::new(Vec::new()));
+    let cli_args: Vec<String> = std::env::args().collect();
+    let initial_open_files = extract_file_args(&cli_args, None);
+    let pending_open_files: Arc<RwLock<Vec<String>>> = Arc::new(RwLock::new(initial_open_files));
     let protocol_roots = Arc::clone(&workspace_roots);
+    let protocol_standalone_roots = Arc::clone(&standalone_roots);
 
     // Support true portable mode: if `portable.txt` exists next to the executable,
     // store app config & crash recovery drafts in `<exe_dir>/data` instead of system AppData.
@@ -165,6 +200,8 @@ pub fn run() {
     let guard = Arc::new(SelfWriteGuard::default());
     let runtime_state = AppRuntimeState {
         workspace_roots,
+        standalone_roots,
+        pending_open_files: Arc::clone(&pending_open_files),
         watcher: WatcherService::new(guard),
         search: SearchManager::default(),
         terminal: TerminalManager::default(),
@@ -180,10 +217,22 @@ pub fn run() {
     let mut builder = tauri::Builder::default();
 
     // Must be registered first so a second launch wakes the existing window
-    // and exits cleanly BEFORE creating a duplicate window or tray icon.
+    // and forwards any file arguments (OS "Open with Folia" / CLI) before exiting.
     #[cfg(desktop)]
     {
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            let files = extract_file_args(&args, if cwd.is_empty() { None } else { Some(&cwd) });
+            if !files.is_empty() {
+                if let Some(state) = app.try_state::<AppRuntimeState>() {
+                    let mut pending = state.pending_open_files.write();
+                    for f in &files {
+                        if !pending.contains(f) {
+                            pending.push(f.clone());
+                        }
+                    }
+                }
+                let _ = app.emit("folia://open-files", files);
+            }
             restore_main_window(app);
         }));
     }
@@ -193,7 +242,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .register_uri_scheme_protocol("folia-asset", move |_ctx, request| {
-            protocol::handle_asset_request(request, &protocol_roots)
+            protocol::handle_asset_request(request, &protocol_roots, &protocol_standalone_roots)
         })
         .manage(runtime_state)
         .setup(move |app| {
@@ -292,6 +341,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::register_workspaces,
+            commands::register_standalone_files,
+            commands::take_pending_open_files,
             commands::scan_workspace,
             commands::read_file,
             commands::save_file,
@@ -333,6 +384,7 @@ pub fn run() {
             commands::history_delete_entry,
             commands::history_stats,
             commands::history_clear_all,
+            commands::list_system_fonts,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Folia application");

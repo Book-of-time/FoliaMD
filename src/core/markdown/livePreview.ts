@@ -542,19 +542,37 @@ export function parseTableAlignments(separatorLine: string): TableColumnAlign[] 
 }
 
 class TableWidget extends WidgetType {
-  constructor(readonly rawMarkdown: string) {
+  constructor(
+    readonly rawMarkdown: string,
+    readonly blockFrom: number,
+    readonly notePath: string | null,
+    readonly cb: LivePreviewCallbacks
+  ) {
     super();
   }
   eq(other: TableWidget) {
-    return other.rawMarkdown === this.rawMarkdown;
+    return (
+      other.rawMarkdown === this.rawMarkdown &&
+      other.blockFrom === this.blockFrom &&
+      other.notePath === this.notePath
+    );
   }
-  toDOM() {
+  toDOM(view: EditorView) {
     const shell = document.createElement("div");
     shell.className = "folia-block-shell";
     const wrap = document.createElement("div");
     wrap.className = "folia-md-table-wrap";
     shell.appendChild(wrap);
-    const lines = this.rawMarkdown.trim().split("\n");
+
+    const rawLines = this.rawMarkdown.split("\n");
+    const rowOffsets: number[] = [];
+    let acc = 0;
+    for (const line of rawLines) {
+      rowOffsets.push(acc);
+      acc += line.length + 1;
+    }
+
+    const lines = rawLines.filter((l) => l.trim().length > 0);
     if (lines.length < 2) return shell;
 
     const headers = splitTableRowCells(lines[0]);
@@ -562,41 +580,114 @@ class TableWidget extends WidgetType {
     const table = document.createElement("table");
     table.className = "folia-md-table";
 
-    const thead = document.createElement("thead");
-    const trHead = document.createElement("tr");
-    for (let c = 0; c < headers.length; c++) {
-      const th = document.createElement("th");
-      const align = alignments[c] ?? "left";
-      th.style.textAlign = align;
-      th.setAttribute("align", align);
-      th.innerHTML = renderSimpleInlineHtml(headers[c]);
-      trHead.appendChild(th);
+    const hasHeaderContent = headers.some((h) => h.trim().length > 0);
+    if (hasHeaderContent) {
+      const thead = document.createElement("thead");
+      const trHead = document.createElement("tr");
+      trHead.dataset.rowOffset = String(rowOffsets[0] ?? 0);
+      for (let c = 0; c < headers.length; c++) {
+        const th = document.createElement("th");
+        const align = alignments[c] ?? "left";
+        th.style.textAlign = align;
+        th.setAttribute("align", align);
+        th.innerHTML = renderSimpleInlineHtml(headers[c], this.notePath);
+        trHead.appendChild(th);
+      }
+      thead.appendChild(trHead);
+      table.appendChild(thead);
     }
-    thead.appendChild(trHead);
-    table.appendChild(thead);
 
     const tbody = document.createElement("tbody");
-    for (let i = 2; i < lines.length; i++) {
-      const cells = splitTableRowCells(lines[i]);
+    for (let i = 2; i < rawLines.length; i++) {
+      if (!rawLines[i].trim()) continue;
+      const cells = splitTableRowCells(rawLines[i]);
       const tr = document.createElement("tr");
+      tr.dataset.rowOffset = String(rowOffsets[i] ?? 0);
       for (let c = 0; c < headers.length; c++) {
         const td = document.createElement("td");
         const align = alignments[c] ?? "left";
         td.style.textAlign = align;
         td.setAttribute("align", align);
-        td.innerHTML = renderSimpleInlineHtml(cells[c] ?? "");
+        td.innerHTML = renderSimpleInlineHtml(cells[c] ?? "", this.notePath);
         tr.appendChild(td);
       }
       tbody.appendChild(tr);
     }
     table.appendChild(tbody);
     wrap.appendChild(table);
+
+    // Re-measure CodeMirror height whenever images inside cells finish loading, and wire lightbox zoom
+    for (const img of Array.from(table.querySelectorAll<HTMLImageElement>("img"))) {
+      img.addEventListener("load", () => {
+        if (view.dom.isConnected) {
+          requestAnimationFrame(() => view.requestMeasure());
+        }
+      });
+    }
+
+    // Crisp single-click to edit the exact clicked row (while preserving drag-to-select text,
+    // Ctrl/Cmd+Click on links, and clicking images to open the lightbox)
+    let downX = 0;
+    let downY = 0;
+    let downBtn = -1;
+    wrap.addEventListener("mousedown", (e) => {
+      downX = e.clientX;
+      downY = e.clientY;
+      downBtn = e.button;
+    });
+    wrap.addEventListener("click", (e) => {
+      const target = e.target as HTMLElement | null;
+      const linkEl = target?.closest<HTMLAnchorElement>("a[data-folia-href]");
+      if (linkEl) {
+        e.preventDefault();
+        if (e.ctrlKey || e.metaKey) {
+          e.stopPropagation();
+          const href = linkEl.dataset.foliaHref || "";
+          const isWiki = linkEl.dataset.foliaWiki === "true";
+          if (href) this.cb.onNavigateLink(href, isWiki);
+          return;
+        }
+      }
+    });
+    wrap.addEventListener("mouseup", (e) => {
+      if (downBtn !== 0 || e.button !== 0) return;
+      downBtn = -1;
+      if (Math.hypot(e.clientX - downX, e.clientY - downY) >= 5) return;
+
+      const target = e.target as HTMLElement | null;
+      const imgEl = target?.closest<HTMLImageElement>("img");
+      if (imgEl && !e.altKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.cb.onImageClick?.(imgEl.src, imgEl.alt || "");
+        return;
+      }
+
+      const linkEl = target?.closest<HTMLAnchorElement>("a[data-folia-href]");
+      if (linkEl && (e.ctrlKey || e.metaKey)) {
+        return;
+      }
+
+      const tr = target?.closest<HTMLTableRowElement>("tr[data-row-offset]");
+      const fallbackOffset = rowOffsets[2] ?? rowOffsets[0] ?? 0;
+      const offset = tr ? Number(tr.dataset.rowOffset ?? fallbackOffset) : fallbackOffset;
+      const targetPos = Math.min(view.state.doc.length, Math.max(0, this.blockFrom + offset));
+      e.preventDefault();
+      view.focus();
+      view.dispatch({
+        selection: { anchor: targetPos },
+        effects: editorFocusEffect.of(true),
+      });
+    });
+
+    observeWidgetResize(shell, view);
     return shell;
   }
+  destroy(dom: HTMLElement) {
+    unobserveWidgetResize(dom);
+  }
   ignoreEvent(event: Event) {
-    const target = event.target as HTMLElement | null;
-    if (target?.closest(".folia-mermaid-actions")) return true;
-    return false;
+    return event.type === "mousedown" || event.type === "mouseup" || event.type === "click";
   }
 }
 
@@ -705,13 +796,8 @@ class DetailsWidget extends WidgetType {
   }
 }
 
-export function renderSimpleInlineHtml(text: string): string {
-  const codeTokens: string[] = [];
-  let out = escapeHtml(text).replace(/`([^`]+)`/g, (_m, inner) => {
-    const idx = codeTokens.push(`<code>${inner}</code>`) - 1;
-    return `\u0000CODE${idx}\u0000`;
-  });
-  // Support manual line breaks via <br>, <BR>, <br/>, <br /> outside inline code spans
+function formatInlineTextStyles(escaped: string): string {
+  let out = escaped;
   out = out.replace(/&lt;br\s*\/?&gt;/gi, "<br>");
   out = out.replace(/\*\*\*((?:[^*]|\*(?!\*\*))+?)\*\*\*/g, "<strong><em>$1</em></strong>");
   out = out.replace(/\*\*((?:[^*]|\*(?!\*))+?)\*\*/g, "<strong>$1</strong>");
@@ -719,7 +805,91 @@ export function renderSimpleInlineHtml(text: string): string {
   out = out.replace(/~~([^~]+)~~/g, "<del>$1</del>");
   out = out.replace(/\+\+([^+]+)\+\+/g, "<u>$1</u>");
   out = out.replace(/==([^=]+)==/g, "<mark>$1</mark>");
-  out = out.replace(/\u0000CODE(\d+)\u0000/g, (_m, idx) => codeTokens[Number(idx)] ?? "");
+  return out;
+}
+
+function unescapeAttrEntities(s: string): string {
+  return s
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+}
+
+function extractMarkdownTargetUrl(rawTarget: string): string {
+  const trimmed = unescapeAttrEntities(rawTarget).trim();
+  if (trimmed.startsWith("<")) {
+    const closeIdx = trimmed.indexOf(">");
+    if (closeIdx > 1) return trimmed.slice(1, closeIdx).trim();
+  }
+  // Strip optional title suffix: `url "title"` or `url 'title'`
+  const spaceIdx = trimmed.search(/\s+["']/);
+  return (spaceIdx > 0 ? trimmed.slice(0, spaceIdx) : trimmed).trim();
+}
+
+export function renderSimpleInlineHtml(text: string, notePath?: string | null): string {
+  const tokens: string[] = [];
+  const stash = (html: string) => {
+    const idx = tokens.push(html) - 1;
+    return `\u0000TOK${idx}\u0000`;
+  };
+
+  // 1) Protect inline code first so nothing inside backticks is parsed
+  let out = escapeHtml(text).replace(/`([^`]+)`/g, (_m, inner) => stash(`<code>${inner}</code>`));
+
+  // 2) Markdown images: ![alt](src) (supports empty alt ![](img.jpg) and <path with spaces>)
+  out = out.replace(/!\[([^\]]*)\]\(([^)\n]+)\)/g, (_m, alt: string, rawTarget: string) => {
+    const url = extractMarkdownTargetUrl(rawTarget);
+    if (!url) return _m;
+    const resolved = resolveImageSrc(url, notePath ?? null);
+    return stash(
+      `<img class="folia-table-img" src="${escapeHtml(resolved)}" alt="${alt}" loading="lazy" />`
+    );
+  });
+
+  // 3) Inline HTML <img src="..." alt="..."> tags inside cells
+  out = out.replace(/&lt;img\b([^&]*(?:&(?!gt;)[^&]*)*)&gt;/gi, (full, rawAttrs: string) => {
+    const attrs = unescapeAttrEntities(rawAttrs);
+    const srcM = /\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i.exec(attrs);
+    const rawSrc = (srcM?.[1] ?? srcM?.[2] ?? srcM?.[3] ?? "").trim();
+    if (!rawSrc) return full;
+    const altM = /\balt\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(attrs);
+    const alt = altM?.[1] ?? altM?.[2] ?? "";
+    const resolved = resolveImageSrc(rawSrc, notePath ?? null);
+    return stash(
+      `<img class="folia-table-img" src="${escapeHtml(resolved)}" alt="${escapeHtml(alt)}" loading="lazy" />`
+    );
+  });
+
+  // 4) Markdown links: [label](url) — stashed so URLs never get mangled by bold/italic, while outer **...** still wraps them!
+  out = out.replace(/(?<!!)\[([^\]]+)\]\(([^)\n]+)\)/g, (_m, label: string, rawTarget: string) => {
+    const url = extractMarkdownTargetUrl(rawTarget);
+    if (!url) return _m;
+    const formattedLabel = formatInlineTextStyles(label);
+    const safeUrl = escapeHtml(url);
+    return stash(
+      `<a class="folia-table-link" href="${safeUrl}" data-folia-href="${safeUrl}" data-folia-wiki="false" title="Ctrl/Cmd + 点击打开: ${safeUrl}">${formattedLabel}</a>`
+    );
+  });
+
+  // 5) Wikilinks: [[target|alias]]
+  out = out.replace(/(?<!!)\[\[([^\]\n]+)\]\]/g, (_m, rawWiki: string) => {
+    const raw = unescapeAttrEntities(rawWiki).trim();
+    const pipeIdx = raw.indexOf("|");
+    const display = pipeIdx >= 0 ? raw.slice(pipeIdx + 1).trim() : raw;
+    const safeTarget = escapeHtml(raw);
+    return stash(
+      `<a class="folia-table-link is-wiki" href="#" data-folia-href="${safeTarget}" data-folia-wiki="true" title="Ctrl/Cmd + 点击跳转: ${safeTarget}">${escapeHtml(display || raw)}</a>`
+    );
+  });
+
+  // 6) Inline formatting (<br>, bold, italic, strike, underline, highlight)
+  out = formatInlineTextStyles(out);
+
+  // 7) Restore stashed tokens (two passes in case a link label contained an inline code token)
+  for (let pass = 0; pass < 2; pass++) {
+    out = out.replace(/\u0000TOK(\d+)\u0000/g, (_m, idx) => tokens[Number(idx)] ?? "");
+  }
   return out;
 }
 
@@ -2080,7 +2250,14 @@ function createBlockWidgetsField(cb: LivePreviewCallbacks) {
         const blockTo = doc.line(endLn).to;
         if (!isSelIn(blockFrom, blockTo)) {
           const rawTable = state.sliceDoc(blockFrom, blockTo);
-          builder.add(blockFrom, blockTo, Decoration.replace({ widget: new TableWidget(rawTable), block: true }));
+          builder.add(
+            blockFrom,
+            blockTo,
+            Decoration.replace({
+              widget: new TableWidget(rawTable, blockFrom, cb.getNotePath(), cb),
+              block: true,
+            })
+          );
         }
         ln = endLn + 1;
         continue;

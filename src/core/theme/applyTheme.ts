@@ -79,6 +79,19 @@ export function resolveActiveTheme(settings: ThemeSettings): ThemePalette {
   return findThemeById(id, effectiveMode);
 }
 
+function formatFontStack(custom: string, fallback: string): string {
+  const parts = custom
+    .split(",")
+    .map((s) => s.trim().replace(/^["']|["']$/g, ""))
+    .filter(Boolean)
+    .map((name) =>
+      /^(sans-serif|serif|monospace|system-ui|ui-sans-serif|ui-serif|ui-monospace)$/i.test(name)
+        ? name
+        : `"${name.replace(/"/g, '\\"')}"`
+    );
+  return parts.length > 0 ? `${parts.join(", ")}, ${fallback}` : fallback;
+}
+
 export function resolveEffectiveTheme(settings: ThemeSettings): ThemePalette {
   const base = resolveActiveTheme(settings);
   const c = settings.customColors ?? {};
@@ -180,19 +193,21 @@ export function applyThemeToDocument(settings: ThemeSettings): ThemePalette {
       : "0 6px 20px rgba(15, 23, 42, 0.12)"
   );
 
-  const uiFontStack = settings.uiFont.trim()
-    ? `"${settings.uiFont.trim()}", ${getPlatformFallbackUiFont()}`
-    : getPlatformFallbackUiFont();
-  const editorFontStack = settings.editorFont.trim()
-    ? `"${settings.editorFont.trim()}", ${getPlatformFallbackEditorFont()}`
-    : getPlatformFallbackEditorFont();
+  const uiFontStack = formatFontStack(settings.uiFont, getPlatformFallbackUiFont());
+  const editorFontStack = formatFontStack(settings.editorFont, getPlatformFallbackEditorFont());
+  const safeFontSize = Number.isFinite(settings.editorFontSize)
+    ? Math.min(32, Math.max(10, settings.editorFontSize))
+    : 15;
+  const safeLineHeight = Number.isFinite(settings.editorLineHeight)
+    ? Math.min(3, Math.max(1.1, settings.editorLineHeight))
+    : 1.75;
 
   set("--font-ui", uiFontStack);
   set("--font-prose", uiFontStack);
   set("--font-editor", editorFontStack);
   set("--font-code", editorFontStack);
-  set("--editor-font-size", `${settings.editorFontSize}px`);
-  set("--editor-line-height", `${settings.editorLineHeight}`);
+  set("--editor-font-size", `${safeFontSize}px`);
+  set("--editor-line-height", `${safeLineHeight}`);
   set("--editor-max-width", settings.editorMaxWidth > 0 ? `${settings.editorMaxWidth}px` : "100%");
   set("--ui-scale", `${settings.uiScale}`);
   root.style.fontSize = `${Math.round(14 * settings.uiScale)}px`;

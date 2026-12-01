@@ -26,6 +26,8 @@ pub struct TrayBehavior {
 
 pub struct AppRuntimeState {
     pub workspace_roots: Arc<RwLock<Vec<PathBuf>>>,
+    pub standalone_roots: Arc<RwLock<Vec<PathBuf>>>,
+    pub pending_open_files: Arc<RwLock<Vec<String>>>,
     pub watcher: WatcherService,
     pub search: SearchManager,
     pub terminal: TerminalManager,
@@ -76,6 +78,46 @@ pub fn register_workspaces(
     }
 
     Ok(normalized)
+}
+
+/// Register directories of currently open standalone (external) files so `folia-asset://`
+/// can securely load their local relative images/attachments without adding them as workspaces.
+#[tauri::command]
+pub fn register_standalone_files(
+    state: State<'_, AppRuntimeState>,
+    paths: Vec<String>,
+) -> Vec<String> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut out: Vec<String> = Vec::new();
+
+    for raw in paths {
+        let p = PathBuf::from(&raw);
+        let dir = if p.is_dir() {
+            Some(p)
+        } else {
+            p.parent().map(Path::to_path_buf)
+        };
+        if let Some(d) = dir {
+            if d.exists() && d.is_dir() {
+                if let Ok(canon) = canonicalize_clean(&d) {
+                    if !dirs.contains(&canon) {
+                        out.push(path_to_string(&canon));
+                        dirs.push(canon);
+                    }
+                }
+            }
+        }
+    }
+
+    *state.standalone_roots.write() = dirs;
+    out
+}
+
+/// Drain any file paths passed via CLI / OS "Open with Folia" on cold startup.
+#[tauri::command]
+pub fn take_pending_open_files(state: State<'_, AppRuntimeState>) -> Vec<String> {
+    let mut guard = state.pending_open_files.write();
+    std::mem::take(&mut *guard)
 }
 
 #[tauri::command]
@@ -806,6 +848,189 @@ pub fn history_stats(state: State<'_, AppRuntimeState>) -> HistoryStats {
 #[tauri::command]
 pub fn history_clear_all(state: State<'_, AppRuntimeState>) -> Result<usize, FoliaError> {
     history::clear_all_history(&state.app_data_dir)
+}
+
+fn clean_windows_font_family(raw_part: &str) -> Option<String> {
+    let mut s = raw_part.trim().to_string();
+    if s.is_empty() || s.starts_with('@') {
+        return None;
+    }
+    // Strip trailing style/weight tokens iteratively while keeping at least one base word
+    const STYLE_SUFFIXES: &[&str] = &[
+        "regular",
+        "bold",
+        "italic",
+        "oblique",
+        "light",
+        "semilight",
+        "semibold",
+        "demibold",
+        "demi",
+        "medium",
+        "thin",
+        "hairline",
+        "extralight",
+        "ultralight",
+        "extrabold",
+        "ultrabold",
+        "heavy",
+        "black",
+        "book",
+        "roman",
+        "normal",
+        "condensed",
+        "semicondensed",
+        "narrow",
+        "extended",
+        "expanded",
+        "variable",
+        "常规",
+        "标准",
+        "粗体",
+        "斜体",
+        "细体",
+        "特粗",
+    ];
+    loop {
+        let trimmed = s.trim_end_matches(|c: char| c.is_whitespace() || c == '-' || c == '_');
+        if let Some((head, tail)) = trimmed.rsplit_once(' ') {
+            let head_clean = head.trim();
+            let tail_lower = tail.trim().to_ascii_lowercase();
+            if !head_clean.is_empty() && STYLE_SUFFIXES.contains(&tail_lower.as_str()) {
+                s = head_clean.to_string();
+                continue;
+            }
+        }
+        s = trimmed.to_string();
+        break;
+    }
+
+    if s.is_empty() {
+        None
+    } else {
+        Some(s)
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn enumerate_installed_fonts() -> Vec<String> {
+    use std::collections::BTreeMap;
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ};
+    use winreg::RegKey;
+
+    let mut families: BTreeMap<String, String> = BTreeMap::new();
+    let subkey = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts";
+
+    for hive in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
+        let root = RegKey::predef(hive);
+        if let Ok(key) = root.open_subkey_with_flags(subkey, KEY_READ) {
+            for item in key.enum_values().flatten() {
+                let raw_name = item.0;
+                // Skip legacy non-scalable bitmap fonts
+                let lower = raw_name.to_ascii_lowercase();
+                if lower.contains("(vga res)")
+                    || lower.contains("(8514 res)")
+                    || lower.contains("(ega res)")
+                    || lower.contains("(all res)")
+                {
+                    continue;
+                }
+                // Strip trailing format tag like "(TrueType)" / "(OpenType)"
+                let base = match raw_name.rfind('(') {
+                    Some(idx) if raw_name.ends_with(')') => raw_name[..idx].trim(),
+                    _ => raw_name.trim(),
+                };
+                for part in base.split('&') {
+                    if let Some(clean) = clean_windows_font_family(part) {
+                        let key_lower = clean.to_lowercase();
+                        families.entry(key_lower).or_insert(clean);
+                    }
+                }
+            }
+        }
+    }
+
+    families.into_values().collect()
+}
+
+#[cfg(not(target_os = "windows"))]
+fn enumerate_installed_fonts() -> Vec<String> {
+    use std::collections::BTreeMap;
+    use std::process::Command;
+
+    let mut families: BTreeMap<String, String> = BTreeMap::new();
+
+    if let Ok(output) = Command::new("fc-list").args([":", "family"]).output() {
+        if output.status.success() {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            for line in stdout.lines() {
+                for part in line.split(',') {
+                    let clean = part.trim();
+                    if !clean.is_empty() && !clean.starts_with('.') {
+                        families
+                            .entry(clean.to_lowercase())
+                            .or_insert_with(|| clean.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        for preset in [
+            "PingFang SC",
+            "PingFang TC",
+            "Hiragino Sans GB",
+            "SF Pro",
+            "SF Mono",
+            "Menlo",
+            "Monaco",
+            "Helvetica Neue",
+            "Avenir Next",
+            "Songti SC",
+            "Kaiti SC",
+            "Heiti SC",
+            "Georgia",
+        ] {
+            families
+                .entry(preset.to_lowercase())
+                .or_insert_with(|| preset.to_string());
+        }
+        let mut dirs_to_scan = vec![
+            std::path::PathBuf::from("/System/Library/Fonts"),
+            std::path::PathBuf::from("/Library/Fonts"),
+        ];
+        if let Some(home) = dirs::home_dir() {
+            dirs_to_scan.push(home.join("Library/Fonts"));
+        }
+        for dir in dirs_to_scan {
+            if let Ok(rd) = std::fs::read_dir(dir) {
+                for entry in rd.flatten() {
+                    let p = entry.path();
+                    if let Some(ext) = p.extension().and_then(|e| e.to_str()) {
+                        let ext_l = ext.to_ascii_lowercase();
+                        if matches!(ext_l.as_str(), "ttf" | "otf" | "ttc" | "dfont") {
+                            if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+                                if !stem.starts_with('.') && !stem.starts_with("LastResort") {
+                                    if let Some(clean) = clean_windows_font_family(stem) {
+                                        families.entry(clean.to_lowercase()).or_insert(clean);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    families.into_values().collect()
+}
+
+#[tauri::command]
+pub fn list_system_fonts() -> Vec<String> {
+    enumerate_installed_fonts()
 }
 
 #[cfg(test)]

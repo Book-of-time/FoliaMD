@@ -112,6 +112,7 @@ select {
 .cm-scroller {
   overflow: auto;
   font-family: var(--font-prose);
+  line-height: var(--editor-line-height) !important;
 }
 .cm-editor .cm-content {
   flex: 1 1 auto;
@@ -122,6 +123,7 @@ select {
   margin-left: 28px !important;
   margin-right: 38px !important;
   padding: 26px 0 140px 0;
+  line-height: var(--editor-line-height);
   caret-color: var(--accent);
 }
 [data-editor-layout="center"] .cm-scroller {
@@ -629,6 +631,30 @@ select {
 .folia-md-table th[align="right"],
 .folia-md-table td[align="right"] {
   text-align: right;
+}
+.folia-md-table td {
+  cursor: text;
+}
+.folia-md-table img.folia-table-img {
+  display: inline-block;
+  max-width: 220px;
+  max-height: 220px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: 6px;
+  vertical-align: middle;
+  cursor: zoom-in;
+  border: 1px solid color-mix(in srgb, var(--border-color) 65%, transparent);
+}
+.folia-md-table a.folia-table-link {
+  color: var(--md-link);
+  text-decoration: none;
+  border-bottom: 1px dashed var(--md-link);
+  cursor: pointer;
+}
+.folia-md-table a.folia-table-link:hover {
+  border-bottom-style: solid;
 }
 
 /* Collapsible <details> Card */

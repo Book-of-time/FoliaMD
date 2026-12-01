@@ -38,6 +38,7 @@ export interface OpenTab {
   saving: boolean;
   readOnly?: boolean;
   isVirtual?: boolean;
+  isExternal?: boolean;
   externalConflict: null | {
     kind: "modified" | "deleted";
     diskContent?: string;
@@ -145,6 +146,7 @@ export const useTabsStore = defineStore("tabs", () => {
 
   const autoSaveTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const recoveryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const inFlightOpenFiles = new Map<string, Promise<OpenTab | null>>();
 
   const activePane = computed<EditorPane>(
     () => panes.value.find((p) => p.id === activePaneId.value) ?? panes.value[0]
@@ -307,6 +309,15 @@ export const useTabsStore = defineStore("tabs", () => {
     return cur;
   }
 
+  function syncStandaloneRoots(extraPath?: string): Promise<string[]> {
+    const paths: string[] = [];
+    for (const tab of allOpenTabs.value) {
+      if (tab.isExternal && tab.path) paths.push(tab.path);
+    }
+    if (extraPath && !paths.includes(extraPath)) paths.push(extraPath);
+    return ipc.registerStandaloneFiles(paths).catch(() => []);
+  }
+
   async function openFile(
     path: string,
     options?: {
@@ -324,106 +335,164 @@ export const useTabsStore = defineStore("tabs", () => {
     const wsStore = useWorkspaceStore();
     const settings = useSettingsStore();
 
-    const existing = pane.tabs.find(
-      (t) => t.kind !== "terminal" && normPath(t.path) === normPath(path)
-    );
-    if (existing) {
+    const activateExisting = (existing: OpenTab) => {
       if (shouldActivate) {
         pane.activeTabId = existing.id;
         activePaneId.value = pane.id;
         lastDocumentPaneId.value = pane.id;
-        wsStore.revealFileInTree(existing.path);
+        if (!existing.isExternal && !existing.isVirtual) {
+          wsStore.revealFileInTree(existing.path);
+        }
       }
       if (options?.line) {
         existing.jumpToLine = options.line;
         existing.jumpNonce++;
       }
       return existing;
-    }
-
-    const kind = classifyByPath(path);
-    const ws = wsStore.findWorkspaceForPath(path);
-    const workspaceId = options?.workspaceId ?? ws?.id ?? "";
-
-    let content = "";
-    let encoding = "UTF-8";
-    let hasBom = false;
-    let lineEnding: LineEnding = "LF";
-    let hash = "";
-    let mtimeMs = 0;
-    let sizeBytes = 0;
-    let isLarge = false;
-
-    if (kind === "markdown" || kind === "html" || kind === "other") {
-      try {
-        const doc = await ipc.readFile(path);
-        content = doc.content;
-        encoding = doc.encoding;
-        hasBom = doc.hasBom;
-        lineEnding = doc.lineEnding;
-        hash = doc.hash;
-        mtimeMs = doc.mtimeMs;
-        sizeBytes = doc.sizeBytes;
-        isLarge = doc.isLarge;
-      } catch (err) {
-        if (!options?.silent) {
-          showToast(`打开失败: ${parseIpcError(err).message}`);
-        }
-        return null;
-      }
-    }
-
-    const resolvedEditMode: "live" | "source" =
-      kind === "html"
-        ? options?.editMode === "source"
-          ? "source"
-          : "live"
-        : isLarge
-          ? "source"
-          : options?.editMode === "live" || options?.editMode === "source"
-            ? options.editMode
-            : settings.state.defaultEditMode;
-
-    const tab: OpenTab = {
-      id: `${pane.id}::${path}`,
-      paneId: pane.id,
-      path,
-      workspaceId,
-      name: fileNameFromPath(path),
-      kind,
-      content,
-      savedContent: content,
-      encoding,
-      hasBom,
-      lineEnding,
-      hash,
-      mtimeMs,
-      sizeBytes,
-      isLarge,
-      editMode: resolvedEditMode,
-      pinned: Boolean(options?.pinned),
-      dirty: false,
-      saving: false,
-      externalConflict: null,
-      jumpToLine: options?.line ?? null,
-      jumpNonce: options?.line ? 1 : 0,
     };
 
-    if (tab.pinned) {
-      const insertAt = pane.tabs.filter((t) => t.pinned).length;
-      pane.tabs.splice(insertAt, 0, tab);
-    } else {
-      pane.tabs.push(tab);
+    const existing = pane.tabs.find(
+      (t) => t.kind !== "terminal" && normPath(t.path) === normPath(path)
+    );
+    if (existing) {
+      return activateExisting(existing);
     }
 
-    if (shouldActivate) {
-      pane.activeTabId = tab.id;
-      activePaneId.value = pane.id;
-      lastDocumentPaneId.value = pane.id;
-      pushRecentFile(path, workspaceId);
-      wsStore.revealFileInTree(path);
+    // Deduplicate concurrent openFile calls for the same (pane, path) (e.g. Tauri double drop or rapid double-click)
+    const inflightKey = `${pane.id}::${normPath(path)}`;
+    const pending = inFlightOpenFiles.get(inflightKey);
+    if (pending) {
+      const resolved = await pending;
+      if (resolved) return activateExisting(resolved);
+      return null;
     }
-    return tab;
+
+    const work = (async (): Promise<OpenTab | null> => {
+      const kind = classifyByPath(path);
+      const ws = wsStore.findWorkspaceForPath(path);
+      const isExternal = !ws;
+      const workspaceId = ws?.id ?? "";
+
+      let content = "";
+      let encoding = "UTF-8";
+      let hasBom = false;
+      let lineEnding: LineEnding = "LF";
+      let hash = "";
+      let mtimeMs = 0;
+      let sizeBytes = 0;
+      let isLarge = false;
+
+      if (kind === "markdown" || kind === "html" || kind === "other") {
+        try {
+          const doc = await ipc.readFile(path);
+          content = doc.content;
+          encoding = doc.encoding;
+          hasBom = doc.hasBom;
+          lineEnding = doc.lineEnding;
+          hash = doc.hash;
+          mtimeMs = doc.mtimeMs;
+          sizeBytes = doc.sizeBytes;
+          isLarge = doc.isLarge;
+        } catch (err) {
+          if (!options?.silent) {
+            showToast(`打开失败: ${parseIpcError(err).message}`);
+          }
+          return null;
+        }
+      }
+
+      const resolvedEditMode: "live" | "source" =
+        kind === "html"
+          ? options?.editMode === "source"
+            ? "source"
+            : "live"
+          : isLarge
+            ? "source"
+            : options?.editMode === "live" || options?.editMode === "source"
+              ? options.editMode
+              : settings.state.defaultEditMode;
+
+      // Register standalone file directory BEFORE mounting editor so local relative images load on first paint
+      if (isExternal) {
+        await syncStandaloneRoots(path);
+      }
+
+      // Re-check after awaits to guarantee strict tab uniqueness inside the pane
+      const dupAfterAwait = pane.tabs.find(
+        (t) => t.kind !== "terminal" && normPath(t.path) === normPath(path)
+      );
+      if (dupAfterAwait) {
+        return activateExisting(dupAfterAwait);
+      }
+
+      const tab: OpenTab = {
+        id: `${pane.id}::${path}`,
+        paneId: pane.id,
+        path,
+        workspaceId,
+        name: fileNameFromPath(path),
+        kind,
+        content,
+        savedContent: content,
+        encoding,
+        hasBom,
+        lineEnding,
+        hash,
+        mtimeMs,
+        sizeBytes,
+        isLarge,
+        editMode: resolvedEditMode,
+        pinned: Boolean(options?.pinned),
+        dirty: false,
+        saving: false,
+        isExternal,
+        externalConflict: null,
+        jumpToLine: options?.line ?? null,
+        jumpNonce: options?.line ? 1 : 0,
+      };
+
+      if (tab.pinned) {
+        const insertAt = pane.tabs.filter((t) => t.pinned).length;
+        pane.tabs.splice(insertAt, 0, tab);
+      } else {
+        pane.tabs.push(tab);
+      }
+
+      if (shouldActivate) {
+        pane.activeTabId = tab.id;
+        activePaneId.value = pane.id;
+        lastDocumentPaneId.value = pane.id;
+        pushRecentFile(path, workspaceId);
+        if (!isExternal) {
+          wsStore.revealFileInTree(path);
+        }
+      }
+      return tab;
+    })();
+
+    inFlightOpenFiles.set(inflightKey, work);
+    try {
+      return await work;
+    } finally {
+      inFlightOpenFiles.delete(inflightKey);
+    }
+  }
+
+  async function openExternalPaths(paths: string[], paneId?: string): Promise<number> {
+    let opened = 0;
+    for (const p of paths) {
+      if (!p || !p.trim()) continue;
+      const tab = await openFile(p, { paneId });
+      if (tab) opened++;
+    }
+    return opened;
+  }
+
+  async function pickAndOpenExternalFiles(paneId?: string): Promise<number> {
+    if (!isTauriRuntime()) return 0;
+    const picked = await ipc.pickOpenExternalFilesDialog(t("sidebar.openExternalFileTitle"));
+    if (picked.length === 0) return 0;
+    return openExternalPaths(picked, paneId);
   }
 
   function openTerminalForWorkspace(workspaceId: string, workspaceName: string, cwd: string) {
@@ -1004,7 +1073,9 @@ export const useTabsStore = defineStore("tabs", () => {
     const pane = panes.value.find((p) => p.id === paneId);
     if (pane) markDocumentPaneIfApplicable(pane);
     const tab = pane?.tabs.find((t) => t.id === pane.activeTabId);
-    if (tab && tab.kind !== "terminal") useWorkspaceStore().revealFileInTree(tab.path);
+    if (tab && tab.kind !== "terminal" && !tab.isVirtual && !tab.isExternal) {
+      useWorkspaceStore().revealFileInTree(tab.path);
+    }
   }
 
   function selectTab(paneId: string, tabId: string) {
@@ -1014,7 +1085,9 @@ export const useTabsStore = defineStore("tabs", () => {
     activePaneId.value = paneId;
     markDocumentPaneIfApplicable(pane);
     const tab = pane.tabs.find((t) => t.id === tabId);
-    if (tab && tab.kind !== "terminal") useWorkspaceStore().revealFileInTree(tab.path);
+    if (tab && tab.kind !== "terminal" && !tab.isVirtual && !tab.isExternal) {
+      useWorkspaceStore().revealFileInTree(tab.path);
+    }
   }
 
   function togglePinTab(paneId: string, tabId: string) {
@@ -1056,6 +1129,9 @@ export const useTabsStore = defineStore("tabs", () => {
     pane.tabs.splice(idx, 1);
     if (tab.kind === "terminal") {
       destroyTerminalInstance(tab.id);
+    }
+    if (tab.isExternal) {
+      void syncStandaloneRoots();
     }
     if (pane.activeTabId === tabId) {
       const nextTab = pane.tabs[idx] ?? pane.tabs[idx - 1] ?? null;
@@ -1484,6 +1560,8 @@ export const useTabsStore = defineStore("tabs", () => {
     mergeSelectedTabsToColumns,
     resolveTargetPaneForDocument,
     openFile,
+    openExternalPaths,
+    pickAndOpenExternalFiles,
     openVirtualMarkdown,
     restoreLayout,
     openTerminalForWorkspace,

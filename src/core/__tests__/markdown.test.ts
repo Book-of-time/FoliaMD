@@ -968,4 +968,75 @@ colors:
     expect(shouldBlockNativeBrowserShortcut(ev("d", { ctrl: true }), true)).toBe(false);
     expect(shouldBlockNativeBrowserShortcut(ev("k", { ctrl: true }), true)).toBe(false);
   });
+
+  it("opens standalone external files without polluting workspaces and syncs standalone asset roots", async () => {
+    setActivePinia(createPinia());
+    const wsStore = useWorkspaceStore();
+    const tabsStore = useTabsStore();
+    wsStore.workspaces = [
+      {
+        id: "ws-main",
+        name: "Notes",
+        rootPath: "D:\\Notes",
+        collapsed: false,
+        tree: null,
+      },
+    ];
+    wsStore.selectedPath = "D:\\Notes\\inside.md";
+
+    const readSpy = vi.spyOn(ipc, "readFile").mockImplementation(async (p: string) => ({
+      path: p,
+      content: `# ${p}`,
+      encoding: "UTF-8",
+      hasBom: false,
+      lineEnding: "LF",
+      hash: "h1",
+      mtimeMs: 1,
+      sizeBytes: 10,
+      isLarge: false,
+    }));
+    const regSpy = vi.spyOn(ipc, "registerStandaloneFiles").mockResolvedValue([]);
+
+    try {
+      // Concurrent openFile calls (e.g. duplicate OS drop events) must produce strictly ONE tab
+      const [extTab, dupTab] = await Promise.all([
+        tabsStore.openFile("C:\\Users\\demo\\Desktop\\scratch.md"),
+        tabsStore.openFile("C:\\Users\\demo\\Desktop\\scratch.md"),
+      ]);
+      expect(extTab).not.toBeNull();
+      expect(dupTab?.id).toBe(extTab!.id);
+      expect(tabsStore.panes[0].tabs).toHaveLength(1);
+      expect(extTab!.isExternal).toBe(true);
+      expect(extTab!.workspaceId).toBe("");
+      // Must NOT hijack sidebar selection or add a workspace
+      expect(wsStore.workspaces).toHaveLength(1);
+      expect(wsStore.selectedPath).toBe("D:\\Notes\\inside.md");
+      expect(regSpy).toHaveBeenLastCalledWith(["C:\\Users\\demo\\Desktop\\scratch.md"]);
+
+      // Closing the external tab revokes its directory from standalone_roots
+      await tabsStore.closeTab(extTab!.paneId, extTab!.id, true);
+      expect(regSpy).toHaveBeenLastCalledWith([]);
+    } finally {
+      readSpy.mockRestore();
+      regSpy.mockRestore();
+    }
+  });
+
+  it("renders images, nested links inside bold, and <br> cleanly inside live-preview table cells", () => {
+    const imgCell = renderSimpleInlineHtml(
+      "![](941bee026a59ce7e2d5af05df5d0ac76.jpg)",
+      "D:\\Tweets\\archive.md"
+    );
+    expect(imgCell).toContain("<img ");
+    expect(imgCell).toContain("941bee026a59ce7e2d5af05df5d0ac76.jpg");
+
+    const tweetCell = renderSimpleInlineHtml(
+      "**harrygg([@harrygg](http://twitter.com/harrygg))**<br>小棉袄最近迷上了角色扮演<br>[03/13 00:40:34](http://twitter.com/harrygg/status/443788652737335296)  from twicca",
+      "D:\\Tweets\\archive.md"
+    );
+    expect(tweetCell).toContain('<strong>harrygg(<a class="folia-table-link" href="http://twitter.com/harrygg"');
+    expect(tweetCell).toContain(">@harrygg</a>)</strong><br>");
+    expect(tweetCell).toContain('href="http://twitter.com/harrygg/status/443788652737335296"');
+    expect(tweetCell).toContain(">03/13 00:40:34</a>");
+  });
 });

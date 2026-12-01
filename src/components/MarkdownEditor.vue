@@ -724,7 +724,14 @@ watch(() => settings.state.wordWrap, (wrap) => {
   view?.dispatch({ effects: wordWrapComp.reconfigure(wrap ? EditorView.lineWrapping : []) });
 });
 watch(
-  () => [settings.state.editorPageLayout, settings.state.editorMaxWidth],
+  () => [
+    settings.state.editorPageLayout,
+    settings.state.editorMaxWidth,
+    settings.state.editorFontSize,
+    settings.state.editorLineHeight,
+    settings.state.uiFont,
+    settings.state.editorFont,
+  ],
   () => {
     requestAnimationFrame(() => view?.requestMeasure());
   }
