@@ -8,6 +8,10 @@ export type GestureActionId =
   | "scrollBottom"
   | "toggleMode"
   | "toggleSidebar"
+  | "toggleOutline"
+  | "toggleTheme"
+  | "openHistory"
+  | "openFolderJump"
   | "newNote"
   | "quickOpen";
 
@@ -24,6 +28,10 @@ export const GESTURE_ACTION_LABELS: Record<GestureActionId, string> = {
   scrollBottom: "滚动到文档底部",
   toggleMode: "切换源码 / 实时预览",
   toggleSidebar: "显示 / 隐藏左侧文件栏",
+  toggleOutline: "显示 / 隐藏目录大纲",
+  toggleTheme: "切换浅色 / 深色模式",
+  openHistory: "打开版本历史",
+  openFolderJump: "打开目录速跳",
   newNote: "新建笔记",
   quickOpen: "快速打开文件",
 };

@@ -87,6 +87,9 @@ export function resolveEffectiveTheme(settings: ThemeSettings): ThemePalette {
     bgBase: c.bgBase || base.bgBase,
     bgSurface: c.bgSurface || base.bgSurface,
     bgSidebar: c.bgSidebar || base.bgSidebar,
+    bgElevated: c.bgSurface
+      ? `color-mix(in srgb, ${c.bgSurface} 92%, ${c.bgBase || base.bgBase})`
+      : base.bgElevated,
     textPrimary: c.textPrimary || base.textPrimary,
     accent: c.accent || base.accent,
     heading: c.heading || base.heading,
@@ -102,6 +105,7 @@ export function resolveEffectiveTheme(settings: ThemeSettings): ThemePalette {
 
 export function applyThemeToDocument(settings: ThemeSettings): ThemePalette {
   const theme = resolveEffectiveTheme(settings);
+  if (typeof document === "undefined") return theme;
   const root = document.documentElement;
 
   root.dataset.themeMode = theme.mode;

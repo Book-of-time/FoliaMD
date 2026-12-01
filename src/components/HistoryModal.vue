@@ -6,7 +6,7 @@ import { EditorView, lineNumbers } from "@codemirror/view";
 import { markdown } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
-import { History, X, RotateCcw, Copy, Trash2, GitCompare, FileText, BookmarkPlus } from "lucide-vue-next";
+import { History, X, RotateCcw, Copy, Trash2, GitCompare, FileText, BookmarkPlus, ChevronUp, ChevronDown } from "lucide-vue-next";
 import { ipc, isTauriRuntime, parseIpcError, type HistoryEntryMeta } from "@/core/ipc/client";
 import { useTabsStore } from "@/stores/tabs";
 import { useSettingsStore } from "@/stores/settings";
@@ -22,10 +22,13 @@ const loadingList = ref(false);
 const loadingContent = ref(false);
 const selectedId = ref<string | null>(null);
 const selectedContent = ref("");
-const viewMode = ref<"diff" | "preview">("diff");
+const viewMode = ref<"preview" | "diff">("preview");
+let readSeq = 0;
 
 const mergeHostRef = ref<HTMLDivElement | null>(null);
 let mergeView: MergeView | null = null;
+const chunkCount = ref(0);
+const currentChunkIdx = ref(-1);
 
 const targetTab = computed(() => {
   if (!tabsStore.historyModalTabId) return null;
@@ -78,6 +81,8 @@ function destroyMerge() {
     mergeView.destroy();
     mergeView = null;
   }
+  chunkCount.value = 0;
+  currentChunkIdx.value = -1;
 }
 
 function mountDiffView() {
@@ -101,6 +106,30 @@ function mountDiffView() {
     highlightChanges: true,
     gutter: true,
   });
+
+  chunkCount.value = mergeView.chunks.length;
+  if (chunkCount.value > 0) {
+    currentChunkIdx.value = 0;
+  }
+}
+
+function jumpToChunk(step: 1 | -1) {
+  if (!mergeView || mergeView.chunks.length === 0) return;
+  const total = mergeView.chunks.length;
+  chunkCount.value = total;
+  const nextIdx = currentChunkIdx.value < 0
+    ? (step > 0 ? 0 : total - 1)
+    : (currentChunkIdx.value + step + total) % total;
+  currentChunkIdx.value = nextIdx;
+  const chunk = mergeView.chunks[nextIdx];
+  const view = chunk.toB > chunk.fromB ? mergeView.b : mergeView.a;
+  const pos = chunk.toB > chunk.fromB ? chunk.fromB : chunk.fromA;
+  const safePos = Math.min(Math.max(0, pos), view.state.doc.length);
+  const block = view.lineBlockAt(safePos);
+  const scroller = mergeView.dom;
+  const contentOffset = view.contentDOM.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+  const targetTop = Math.max(0, contentOffset + block.top - scroller.clientHeight * 0.22);
+  scroller.scrollTo({ top: targetTop, behavior: "smooth" });
 }
 
 async function loadHistoryList() {
@@ -134,18 +163,28 @@ async function loadHistoryList() {
 async function selectSnapshot(id: string) {
   const tab = targetTab.value;
   if (!tab) return;
+  const seq = ++readSeq;
   selectedId.value = id;
+  // Selecting any history entry always opens its preview cleanly
+  viewMode.value = "preview";
+  destroyMerge();
   loadingContent.value = true;
   try {
-    selectedContent.value = await ipc.historyRead(tab.path, id);
-    await nextTick();
-    if (viewMode.value === "diff") {
-      mountDiffView();
-    }
+    const content = await ipc.historyRead(tab.path, id);
+    if (seq !== readSeq) return;
+    selectedContent.value = content;
   } catch (err) {
-    tabsStore.showToast(t("history.readFailed", { msg: parseIpcError(err).message }));
+    if (seq === readSeq) {
+      tabsStore.showToast(t("history.readFailed", { msg: parseIpcError(err).message }));
+    }
   } finally {
-    loadingContent.value = false;
+    if (seq === readSeq) {
+      loadingContent.value = false;
+      await nextTick();
+      if ((viewMode.value as "preview" | "diff") === "diff") {
+        mountDiffView();
+      }
+    }
   }
 }
 
@@ -207,6 +246,8 @@ watch(
   (id) => {
     if (id) {
       selectedId.value = null;
+      viewMode.value = "preview";
+      destroyMerge();
       void loadHistoryList();
     } else {
       destroyMerge();
@@ -216,6 +257,7 @@ watch(
 
 watch(viewMode, async (mode) => {
   if (mode === "diff") {
+    if (loadingContent.value) return;
     await nextTick();
     mountDiffView();
   } else {
@@ -223,13 +265,20 @@ watch(viewMode, async (mode) => {
   }
 });
 
+const historyBackdropDown = ref(false);
+
 onBeforeUnmount(() => destroyMerge());
 </script>
 
 <template>
   <Teleport to="body">
-    <div v-if="targetTab" class="history-overlay" @click="tabsStore.closeHistoryModal()">
-      <div class="history-modal" @click.stop>
+    <div
+      v-if="targetTab"
+      class="history-overlay"
+      @mousedown="historyBackdropDown = $event.target === $event.currentTarget"
+      @mouseup="if (historyBackdropDown && $event.target === $event.currentTarget) tabsStore.closeHistoryModal(); historyBackdropDown = false"
+    >
+      <div class="history-modal">
         <div class="history-header">
           <div class="history-title">
             <History :size="16" />
@@ -249,33 +298,39 @@ onBeforeUnmount(() => destroyMerge());
         <div class="history-body">
           <!-- Left Timeline -->
           <aside class="history-timeline">
-            <div v-if="loadingList" class="h-empty">{{ t("history.loading") }}</div>
-            <div v-else-if="entries.length === 0" class="h-empty">
-              <p>{{ t("history.emptyTitle") }}</p>
-              <p class="h-empty-sub">
-                {{ t("history.emptySub", { mins: settings.state.historyIntervalMinutes }) }}
-              </p>
+            <div class="timeline-header">
+              <span class="timeline-header-title">{{ t("history.timelineTitle") }}</span>
+              <span v-if="entries.length > 0" class="timeline-count">{{ entries.length }}</span>
             </div>
-            <div
-              v-for="entry in entries"
-              :key="entry.id"
-              class="h-entry"
-              :class="{ active: entry.id === selectedId }"
-              @click="selectSnapshot(entry.id)"
-            >
-              <div class="h-entry-top">
-                <span class="h-entry-time">{{ formatTimestamp(entry.timestampMs) }}</span>
-                <button
-                  class="h-entry-del"
-                  :title="t('history.deleteTip')"
-                  @click.stop="handleDeleteEntry(entry)"
-                >
-                  <Trash2 :size="12" />
-                </button>
+            <div class="timeline-list">
+              <div v-if="loadingList" class="h-empty">{{ t("history.loading") }}</div>
+              <div v-else-if="entries.length === 0" class="h-empty">
+                <p>{{ t("history.emptyTitle") }}</p>
+                <p class="h-empty-sub">
+                  {{ t("history.emptySub", { mins: settings.state.historyIntervalMinutes }) }}
+                </p>
               </div>
-              <div class="h-entry-meta">
-                <span class="h-reason" :class="`is-${entry.reason}`">{{ reasonLabel(entry.reason) }}</span>
-                <span>{{ t("history.metaCharsLines", { chars: entry.chars, lines: entry.lines }) }}</span>
+              <div
+                v-for="entry in entries"
+                :key="entry.id"
+                class="h-entry"
+                :class="{ active: entry.id === selectedId }"
+                @click="selectSnapshot(entry.id)"
+              >
+                <div class="h-entry-top">
+                  <span class="h-entry-time">{{ formatTimestamp(entry.timestampMs) }}</span>
+                  <button
+                    class="h-entry-del"
+                    :title="t('history.deleteTip')"
+                    @click.stop="handleDeleteEntry(entry)"
+                  >
+                    <Trash2 :size="12" />
+                  </button>
+                </div>
+                <div class="h-entry-meta">
+                  <span class="h-reason" :class="`is-${entry.reason}`">{{ reasonLabel(entry.reason) }}</span>
+                  <span>{{ t("history.metaCharsLines", { chars: entry.chars, lines: entry.lines }) }}</span>
+                </div>
               </div>
             </div>
           </aside>
@@ -284,14 +339,33 @@ onBeforeUnmount(() => destroyMerge());
           <section class="history-viewer">
             <div class="viewer-toolbar">
               <div class="segmented">
-                <button :class="{ active: viewMode === 'diff' }" @click="viewMode = 'diff'">
-                  <GitCompare :size="13" /> {{ t("history.diffWithCurrent") }}
-                </button>
                 <button :class="{ active: viewMode === 'preview' }" @click="viewMode = 'preview'">
                   <FileText :size="13" /> {{ t("history.viewFull") }}
                 </button>
+                <button :class="{ active: viewMode === 'diff' }" @click="viewMode = 'diff'">
+                  <GitCompare :size="13" /> {{ t("history.diffWithCurrent") }}
+                </button>
               </div>
               <div v-if="selectedEntry" class="viewer-actions">
+                <template v-if="viewMode === 'diff' && !loadingContent">
+                  <span class="h-diff-stat" :class="{ 'is-empty': chunkCount === 0 }">
+                    {{
+                      chunkCount === 0
+                        ? t("diff.noDiff")
+                        : currentChunkIdx >= 0
+                          ? t("diff.chunkCount", { current: currentChunkIdx + 1, total: chunkCount })
+                          : t("diff.chunkTotal", { total: chunkCount })
+                    }}
+                  </span>
+                  <div v-if="chunkCount > 0" class="h-diff-nav">
+                    <button class="h-diff-nav-btn" @click="jumpToChunk(-1)" :title="t('diff.prevChunk')">
+                      <ChevronUp :size="14" />
+                    </button>
+                    <button class="h-diff-nav-btn" @click="jumpToChunk(1)" :title="t('diff.nextChunk')">
+                      <ChevronDown :size="14" />
+                    </button>
+                  </div>
+                </template>
                 <button class="h-btn" @click="handleCopySnapshot">
                   <Copy :size="13" /> {{ t("history.copyVersion") }}
                 </button>
@@ -306,8 +380,15 @@ onBeforeUnmount(() => destroyMerge());
             </div>
             <template v-else>
               <div v-if="viewMode === 'diff'" class="diff-subheaders">
-                <div class="sub-pane">{{ t("history.paneHistorical", { time: formatTimestamp(selectedEntry.timestampMs) }) }}</div>
-                <div class="sub-pane">{{ t("history.paneCurrent") }}</div>
+                <div class="sub-pane is-removed">{{ t("history.paneHistorical", { time: formatTimestamp(selectedEntry.timestampMs) }) }}</div>
+                <div class="sub-pane is-added">{{ t("history.paneCurrent") }}</div>
+              </div>
+              <div v-else class="preview-subheader">
+                <span class="preview-sub-title">{{ t("history.paneHistorical", { time: formatTimestamp(selectedEntry.timestampMs) }) }}</span>
+                <span class="preview-sub-meta">
+                  <span class="h-reason" :class="`is-${selectedEntry.reason}`">{{ reasonLabel(selectedEntry.reason) }}</span>
+                  <span>{{ t("history.metaCharsLines", { chars: selectedEntry.chars, lines: selectedEntry.lines }) }}</span>
+                </span>
               </div>
               <div v-if="loadingContent" class="viewer-empty">{{ t("history.loading") }}</div>
               <div v-else-if="viewMode === 'diff'" ref="mergeHostRef" class="history-diff-host" />
@@ -382,6 +463,38 @@ onBeforeUnmount(() => destroyMerge());
   flex-shrink: 0;
   border-right: 1px solid var(--border-color);
   background: var(--bg-base);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.timeline-header {
+  height: 45px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-base);
+}
+.timeline-header-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.timeline-count {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-pill);
+  padding: 1px 7px;
+  line-height: 1.4;
+}
+.timeline-list {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 8px;
   display: flex;
@@ -477,10 +590,12 @@ onBeforeUnmount(() => destroyMerge());
   background: var(--bg-surface);
 }
 .viewer-toolbar {
+  height: 45px;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 14px;
+  padding: 0 14px;
   border-bottom: 1px solid var(--border-color);
   background: var(--bg-base);
   gap: 10px;
@@ -560,12 +675,97 @@ onBeforeUnmount(() => destroyMerge());
   font-size: 12px;
   font-weight: 600;
   color: var(--text-secondary);
+  flex-shrink: 0;
+}
+.preview-subheader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-base);
+  font-size: 12px;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+.preview-sub-title {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.preview-sub-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-muted);
 }
 .sub-pane {
   padding: 6px 14px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .sub-pane:first-child {
   border-right: 1px solid var(--border-color);
+}
+.sub-pane.is-removed::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ef4444;
+  flex-shrink: 0;
+}
+.sub-pane.is-added::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #16a34a;
+  flex-shrink: 0;
+}
+.h-diff-stat {
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.h-diff-stat.is-empty {
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  border: 1px solid var(--border-color);
+}
+.h-diff-nav {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  background: var(--bg-surface);
+}
+.h-diff-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  padding: 4px 7px;
+  cursor: pointer;
+}
+.h-diff-nav-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.h-diff-nav-btn + .h-diff-nav-btn {
+  border-left: 1px solid var(--border-color);
 }
 .viewer-empty {
   flex: 1;
@@ -578,17 +778,9 @@ onBeforeUnmount(() => destroyMerge());
 .history-diff-host {
   flex: 1;
   min-height: 0;
-  overflow: auto;
-}
-.history-diff-host :deep(.cm-mergeView),
-.history-diff-host :deep(.cm-mergeViewEditors) {
-  height: 100%;
-}
-.history-diff-host :deep(.cm-content) {
-  max-width: none !important;
-  margin-left: 8px !important;
-  margin-right: 12px !important;
-  padding: 12px 0 !important;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 .history-preview-pre {
   flex: 1;

@@ -611,6 +611,31 @@ pub fn save_attachment_bytes(
     ext: &str,
     bytes: &[u8],
 ) -> Result<(PathBuf, String), FoliaError> {
+    save_attachment_bytes_ext(
+        note_path,
+        workspace_root,
+        strategy,
+        custom_dir,
+        None,
+        suggested_name,
+        ext,
+        bytes,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn save_attachment_bytes_ext(
+    note_path: &Path,
+    workspace_root: &Path,
+    strategy: &str,
+    custom_dir: &str,
+    custom_abs_path: Option<&str>,
+    suggested_name: Option<&str>,
+    ext: &str,
+    bytes: &[u8],
+    dedup_by_hash: bool,
+) -> Result<(PathBuf, String), FoliaError> {
     let canon_note = canonicalize_clean(note_path)?;
     let doc_dir = canon_note
         .parent()
@@ -625,6 +650,18 @@ pub fn save_attachment_bytes(
                 custom_dir.trim()
             };
             workspace_root.join(sub)
+        }
+        "customPath" => {
+            if let Some(abs) = custom_abs_path.map(str::trim).filter(|s| !s.is_empty()) {
+                PathBuf::from(abs)
+            } else {
+                let sub = if custom_dir.trim().is_empty() {
+                    "images"
+                } else {
+                    custom_dir.trim()
+                };
+                doc_dir.join(sub)
+            }
         }
         _ => {
             let sub = if custom_dir.trim().is_empty() {
@@ -655,9 +692,16 @@ pub fn save_attachment_bytes(
                 })
                 .collect();
             let p = Path::new(&sanitized);
-            p.file_stem()
+            let stem = p
+                .file_stem()
                 .map(|s| s.to_string_lossy().to_string())
-                .unwrap_or_else(|| "image".to_string())
+                .unwrap_or_else(|| "image".to_string());
+            let trimmed: String = stem.chars().take(48).collect();
+            if trimmed.trim().is_empty() {
+                "image".to_string()
+            } else {
+                trimmed
+            }
         }
         _ => {
             let note_stem = canon_note
@@ -669,13 +713,24 @@ pub fn save_attachment_bytes(
         }
     };
 
-    let mut target_file = target_dir.join(format!("{base}.{clean_ext}"));
-    if target_file.exists() {
-        let short_id = &Uuid::new_v4().to_string()[..6];
-        target_file = target_dir.join(format!("{base}-{short_id}.{clean_ext}"));
-    }
+    let target_file = if dedup_by_hash {
+        let full_hash = hash_bytes(bytes);
+        let short_hash = &full_hash[..8.min(full_hash.len())];
+        let candidate = target_dir.join(format!("{base}-{short_hash}.{clean_ext}"));
+        if !candidate.exists() {
+            fs::write(&candidate, bytes)?;
+        }
+        candidate
+    } else {
+        let mut candidate = target_dir.join(format!("{base}.{clean_ext}"));
+        if candidate.exists() {
+            let short_id = &Uuid::new_v4().to_string()[..6];
+            candidate = target_dir.join(format!("{base}-{short_id}.{clean_ext}"));
+        }
+        fs::write(&candidate, bytes)?;
+        candidate
+    };
 
-    fs::write(&target_file, bytes)?;
     let canon_saved = canonicalize_clean(&target_file)?;
     let rel_posix = compute_relative_posix(doc_dir, &canon_saved);
     Ok((canon_saved, rel_posix))

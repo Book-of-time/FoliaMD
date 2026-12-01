@@ -269,6 +269,7 @@ export const ipc = {
     workspaceRoot: string;
     strategy: string;
     customDir: string;
+    customAbsPath?: string | null;
     suggestedName?: string | null;
     ext: string;
     base64Data: string;
@@ -278,9 +279,28 @@ export const ipc = {
       workspaceRoot: params.workspaceRoot,
       strategy: params.strategy,
       customDir: params.customDir,
+      customAbsPath: params.customAbsPath ?? null,
       suggestedName: params.suggestedName ?? null,
       ext: params.ext,
       base64Data: params.base64Data,
+    });
+  },
+
+  downloadRemoteImage(params: {
+    url: string;
+    notePath: string;
+    workspaceRoot: string;
+    strategy: string;
+    customDir: string;
+    customAbsPath?: string | null;
+  }): Promise<SaveAssetResult> {
+    return invoke<SaveAssetResult>("download_remote_image", {
+      url: params.url,
+      notePath: params.notePath,
+      workspaceRoot: params.workspaceRoot,
+      strategy: params.strategy,
+      customDir: params.customDir,
+      customAbsPath: params.customAbsPath ?? null,
     });
   },
 
@@ -290,8 +310,12 @@ export const ipc = {
     sourcePath: string;
     strategy: string;
     customDir: string;
+    customAbsPath?: string | null;
   }): Promise<SaveAssetResult> {
-    return invoke<SaveAssetResult>("copy_dropped_asset", params);
+    return invoke<SaveAssetResult>("copy_dropped_asset", {
+      ...params,
+      customAbsPath: params.customAbsPath ?? null,
+    });
   },
 
   computeRelativeLink(fromNotePath: string, targetPath: string): Promise<string> {
@@ -334,6 +358,10 @@ export const ipc = {
     return invoke<void>("export_html_file", { targetPath, html });
   },
 
+  saveBinaryFile(targetPath: string, base64Data: string): Promise<void> {
+    return invoke<void>("save_binary_file", { targetPath, base64Data });
+  },
+
   readBinaryBase64(path: string): Promise<string> {
     return invoke<string>("read_binary_base64", { path });
   },
@@ -352,6 +380,27 @@ export const ipc = {
       title: "导出为 HTML",
       defaultPath: defaultName,
       filters: [{ name: "HTML 文档", extensions: ["html", "htm"] }],
+    });
+    return selected ?? null;
+  },
+
+  async pickSaveWordDialog(defaultName: string): Promise<string | null> {
+    const selected = await save({
+      title: "导出为 Word 文档",
+      defaultPath: defaultName,
+      filters: [{ name: "Word 文档", extensions: ["doc"] }],
+    });
+    return selected ?? null;
+  },
+
+  async pickSaveImageDialog(defaultName: string, format: "png" | "svg"): Promise<string | null> {
+    const selected = await save({
+      title: format === "png" ? "保存 Mermaid 图表为 PNG" : "保存 Mermaid 图表为 SVG",
+      defaultPath: defaultName,
+      filters:
+        format === "png"
+          ? [{ name: "PNG 图片", extensions: ["png"] }]
+          : [{ name: "SVG 矢量图", extensions: ["svg"] }],
     });
     return selected ?? null;
   },

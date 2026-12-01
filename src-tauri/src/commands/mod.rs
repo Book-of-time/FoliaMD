@@ -192,6 +192,7 @@ pub fn save_pasted_image(
     workspace_root: String,
     strategy: String,
     custom_dir: String,
+    custom_abs_path: Option<String>,
     suggested_name: Option<String>,
     ext: String,
     base64_data: String,
@@ -204,14 +205,16 @@ pub fn save_pasted_image(
         .decode(clean_b64.trim())
         .map_err(|e| FoliaError::InvalidPath(format!("无效图片数据: {e}")))?;
 
-    let (abs, rel) = fs::save_attachment_bytes(
+    let (abs, rel) = fs::save_attachment_bytes_ext(
         Path::new(&note_path),
         Path::new(&workspace_root),
         &strategy,
         &custom_dir,
+        custom_abs_path.as_deref(),
         suggested_name.as_deref(),
         &ext,
         &bytes,
+        false,
     )?;
 
     Ok(SaveAssetResult {
@@ -220,6 +223,265 @@ pub fn save_pasted_image(
     })
 }
 
+fn detect_image_ext_from_bytes(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() >= 8 && bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Some("png");
+    }
+    if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+        return Some("jpg");
+    }
+    if bytes.len() >= 6 && (bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) {
+        return Some("gif");
+    }
+    if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
+        return Some("webp");
+    }
+    if bytes.len() >= 2 && bytes.starts_with(b"BM") {
+        return Some("bmp");
+    }
+    if bytes.len() >= 4 && bytes[0] == 0x00 && bytes[1] == 0x00 && bytes[2] == 0x01 && bytes[3] == 0x00 {
+        return Some("ico");
+    }
+    if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
+        let brand = &bytes[8..12];
+        if brand == b"avif" || brand == b"avis" {
+            return Some("avif");
+        }
+    }
+    // Check SVG text header
+    let head_len = bytes.len().min(512);
+    if let Ok(head) = std::str::from_utf8(&bytes[..head_len]) {
+        let lower = head.trim_start_matches('\u{feff}').trim_start().to_ascii_lowercase();
+        if lower.starts_with("<svg") || (lower.starts_with("<?xml") && lower.contains("<svg")) {
+            return Some("svg");
+        }
+    }
+    None
+}
+
+fn detect_image_ext_from_content_type(ct: &str) -> Option<&'static str> {
+    let mime = ct.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    match mime.as_str() {
+        "image/png" => Some("png"),
+        "image/jpeg" | "image/jpg" => Some("jpg"),
+        "image/gif" => Some("gif"),
+        "image/webp" => Some("webp"),
+        "image/svg+xml" => Some("svg"),
+        "image/bmp" | "image/x-ms-bmp" => Some("bmp"),
+        "image/avif" => Some("avif"),
+        "image/x-icon" | "image/vnd.microsoft.icon" => Some("ico"),
+        _ => None,
+    }
+}
+
+fn extract_url_filename_and_ext(raw_url: &str) -> (Option<String>, Option<String>) {
+    let without_frag = raw_url.split('#').next().unwrap_or(raw_url);
+    let without_query = without_frag.split('?').next().unwrap_or(without_frag);
+    let last_seg = without_query.rsplit('/').next().unwrap_or("");
+    let decoded = percent_encoding::percent_decode_str(last_seg)
+        .decode_utf8_lossy()
+        .trim()
+        .to_string();
+    if decoded.is_empty() || decoded.contains("://") {
+        return (None, None);
+    }
+    let ext = Path::new(&decoded)
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .filter(|e| {
+            matches!(
+                e.as_str(),
+                "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "avif" | "ico"
+            )
+        })
+        .map(|e| if e == "jpeg" { "jpg".to_string() } else { e });
+    (Some(decoded), ext)
+}
+
+fn origin_referer_for_url(raw_url: &str) -> Option<String> {
+    let scheme_end = raw_url.find("://")?;
+    let rest = &raw_url[scheme_end + 3..];
+    let host_end = rest.find('/').unwrap_or(rest.len());
+    let host = &rest[..host_end];
+    if host.is_empty() {
+        return None;
+    }
+    Some(format!("{}/", &raw_url[..scheme_end + 3 + host_end]))
+}
+
+fn detect_system_proxy() -> Option<ureq::Proxy> {
+    for key in ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"] {
+        if let Ok(val) = std::env::var(key) {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                if let Ok(proxy) = ureq::Proxy::new(trimmed) {
+                    return Some(proxy);
+                }
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        use winreg::enums::HKEY_CURRENT_USER;
+        use winreg::RegKey;
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        if let Ok(key) = hkcu.open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings") {
+            let enabled: u32 = key.get_value("ProxyEnable").unwrap_or(0);
+            if enabled == 1 {
+                if let Ok(raw) = key.get_value::<String, _>("ProxyServer") {
+                    let trimmed = raw.trim();
+                    if !trimmed.is_empty() {
+                        // Support both `127.0.0.1:7890` and `http=...;https=...` Windows formats
+                        let chosen = if trimmed.contains('=') {
+                            trimmed
+                                .split(';')
+                                .find_map(|part| {
+                                    let p = part.trim();
+                                    p.strip_prefix("https=")
+                                        .or_else(|| p.strip_prefix("http="))
+                                        .map(str::trim)
+                                })
+                                .unwrap_or("")
+                        } else {
+                            trimmed
+                        };
+                        if !chosen.is_empty() {
+                            let with_scheme = if chosen.contains("://") {
+                                chosen.to_string()
+                            } else {
+                                format!("http://{chosen}")
+                            };
+                            if let Ok(proxy) = ureq::Proxy::new(&with_scheme) {
+                                return Some(proxy);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn build_remote_image_agent() -> Result<ureq::Agent, FoliaError> {
+    use std::time::Duration;
+
+    let tls = native_tls::TlsConnector::new()
+        .map_err(|e| FoliaError::InvalidPath(format!("初始化 TLS 失败: {e}")))?;
+
+    let mut builder = ureq::AgentBuilder::new()
+        .tls_connector(Arc::new(tls))
+        .timeout_connect(Duration::from_secs(10))
+        .timeout_read(Duration::from_secs(15))
+        .timeout(Duration::from_secs(20))
+        .redirects(10);
+
+    if let Some(proxy) = detect_system_proxy() {
+        builder = builder.proxy(proxy);
+    }
+
+    Ok(builder.build())
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub async fn download_remote_image(
+    url: String,
+    note_path: String,
+    workspace_root: String,
+    strategy: String,
+    custom_dir: String,
+    custom_abs_path: Option<String>,
+) -> Result<SaveAssetResult, FoliaError> {
+    let trimmed_url = url.trim().to_string();
+    if !(trimmed_url.starts_with("http://") || trimmed_url.starts_with("https://")) {
+        return Err(FoliaError::InvalidPath("仅支持 http/https 网络图片地址".to_string()));
+    }
+
+    tokio::task::spawn_blocking(move || {
+        use std::io::Read;
+
+        const MAX_IMAGE_BYTES: usize = 25 * 1024 * 1024;
+        const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+
+        let agent = build_remote_image_agent()?;
+
+        let do_get = |referer: Option<&str>| {
+            let mut req = agent
+                .get(&trimmed_url)
+                .set("User-Agent", UA)
+                .set("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8");
+            if let Some(r) = referer {
+                req = req.set("Referer", r);
+            }
+            req.call()
+        };
+
+        let resp = match do_get(None) {
+            Ok(r) => r,
+            Err(ureq::Error::Status(403 | 401, _)) => {
+                let ref_hdr = origin_referer_for_url(&trimmed_url);
+                do_get(ref_hdr.as_deref())
+                    .map_err(|e| FoliaError::InvalidPath(format!("下载图片失败: {e}")))?
+            }
+            Err(e) => return Err(FoliaError::InvalidPath(format!("下载图片失败: {e}"))),
+        };
+
+        let content_type = resp.header("Content-Type").unwrap_or("").to_string();
+        let mut bytes = Vec::new();
+        resp.into_reader()
+            .take((MAX_IMAGE_BYTES + 1) as u64)
+            .read_to_end(&mut bytes)
+            .map_err(|e| FoliaError::InvalidPath(format!("读取图片数据失败: {e}")))?;
+
+        if bytes.is_empty() {
+            return Err(FoliaError::InvalidPath("远程图片返回为空".to_string()));
+        }
+        if bytes.len() > MAX_IMAGE_BYTES {
+            return Err(FoliaError::InvalidPath("远程图片超过 25 MB 限制".to_string()));
+        }
+
+        let (url_name, url_ext) = extract_url_filename_and_ext(&trimmed_url);
+        let magic_ext = detect_image_ext_from_bytes(&bytes);
+        let ct_ext = detect_image_ext_from_content_type(&content_type);
+
+        // Reject HTML/JSON error pages returned with HTTP 200 (common anti-hotlink responses)
+        let ct_lower = content_type.to_ascii_lowercase();
+        if magic_ext.is_none()
+            && ct_ext.is_none()
+            && (ct_lower.contains("text/html") || ct_lower.contains("application/json"))
+        {
+            return Err(FoliaError::InvalidPath("目标返回非图片内容（可能受防盗链保护）".to_string()));
+        }
+
+        let resolved_ext = magic_ext
+            .map(str::to_string)
+            .or_else(|| ct_ext.map(str::to_string))
+            .or(url_ext)
+            .ok_or_else(|| FoliaError::InvalidPath("无法识别远程资源为有效图片格式".to_string()))?;
+
+        let (abs, rel) = fs::save_attachment_bytes_ext(
+            Path::new(&note_path),
+            Path::new(&workspace_root),
+            &strategy,
+            &custom_dir,
+            custom_abs_path.as_deref(),
+            url_name.as_deref().or(Some("img")),
+            &resolved_ext,
+            &bytes,
+            true,
+        )?;
+
+        Ok(SaveAssetResult {
+            absolute_path: path_to_string(&abs),
+            relative_path: rel,
+        })
+    })
+    .await
+    .map_err(|e| FoliaError::InvalidPath(format!("下载线程异常: {e}")))?
+}
+
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub fn copy_dropped_asset(
     note_path: String,
@@ -227,6 +489,7 @@ pub fn copy_dropped_asset(
     source_path: String,
     strategy: String,
     custom_dir: String,
+    custom_abs_path: Option<String>,
 ) -> Result<SaveAssetResult, FoliaError> {
     let src = canonicalize_clean(Path::new(&source_path))?;
     let note = canonicalize_clean(Path::new(&note_path))?;
@@ -250,14 +513,16 @@ pub fn copy_dropped_asset(
         .unwrap_or_else(|| "png".to_string());
     let name = src.file_name().map(|n| n.to_string_lossy().to_string());
 
-    let (abs, rel) = fs::save_attachment_bytes(
+    let (abs, rel) = fs::save_attachment_bytes_ext(
         &note,
         &ws,
         &strategy,
         &custom_dir,
+        custom_abs_path.as_deref(),
         name.as_deref(),
         &ext,
         &bytes,
+        false,
     )?;
 
     Ok(SaveAssetResult {
@@ -339,6 +604,19 @@ pub fn list_recovery_drafts(state: State<'_, AppRuntimeState>) -> Result<Vec<Rec
 #[tauri::command]
 pub fn export_html_file(target_path: String, html: String) -> Result<(), FoliaError> {
     fs::write_atomic(Path::new(&target_path), html.as_bytes())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn save_binary_file(target_path: String, base64_data: String) -> Result<(), FoliaError> {
+    let clean_b64 = base64_data
+        .split_once(",")
+        .map(|(_, b)| b)
+        .unwrap_or(&base64_data);
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(clean_b64.trim())
+        .map_err(|e| FoliaError::InvalidPath(format!("无效二进制数据: {e}")))?;
+    fs::write_atomic(Path::new(&target_path), &bytes)?;
     Ok(())
 }
 
@@ -528,4 +806,42 @@ pub fn history_stats(state: State<'_, AppRuntimeState>) -> HistoryStats {
 #[tauri::command]
 pub fn history_clear_all(state: State<'_, AppRuntimeState>) -> Result<usize, FoliaError> {
     history::clear_all_history(&state.app_data_dir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_remote_image_agent_and_magic_detection() {
+        assert!(build_remote_image_agent().is_ok());
+        assert_eq!(detect_image_ext_from_bytes(b"\x89PNG\r\n\x1a\n1234"), Some("png"));
+        assert_eq!(detect_image_ext_from_bytes(b"RIFF\x00\x00\x00\x00WEBP"), Some("webp"));
+        assert_eq!(detect_image_ext_from_bytes(b"<?xml version=\"1.0\"?><svg xmlns=\"...\"></svg>"), Some("svg"));
+        assert_eq!(detect_image_ext_from_bytes(b"<html><body>403</body></html>"), None);
+    }
+
+    #[test]
+    #[ignore]
+    fn test_live_https_image_downloads() {
+        let agent = build_remote_image_agent().expect("agent");
+        for url in [
+            "https://myoctocat.com/assets/images/base-octocat.svg",
+            "https://github.mianao.info/https://raw.githubusercontent.com/harry10086/picx-images-hosting/master/palm/palm-pre.webp",
+        ] {
+            let resp = agent
+                .get(url)
+                .set("User-Agent", "Mozilla/5.0")
+                .call()
+                .unwrap_or_else(|e| panic!("failed {url}: {e}"));
+            let ct = resp.header("Content-Type").unwrap_or("").to_string();
+            let mut bytes = Vec::new();
+            std::io::Read::read_to_end(&mut resp.into_reader(), &mut bytes).unwrap();
+            let ext = detect_image_ext_from_bytes(&bytes)
+                .or_else(|| detect_image_ext_from_content_type(&ct));
+            println!("OK {url} -> {} bytes, ct={ct}, ext={ext:?}", bytes.len());
+            assert!(!bytes.is_empty());
+            assert!(ext.is_some());
+        }
+    }
 }

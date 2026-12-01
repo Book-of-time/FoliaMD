@@ -20,6 +20,8 @@ import {
   Code2,
   Save,
   AlertCircle,
+  BookOpen,
+  FolderOpen,
 } from "lucide-vue-next";
 import { LIGHT_THEMES, DARK_THEMES, type ThemePalette } from "@/core/theme/themes";
 import {
@@ -41,7 +43,8 @@ import {
   getGestureActionLabel,
   type GestureActionId,
 } from "@/core/gestures/mouseGestures";
-import { LOCALE_OPTIONS, useI18n, type MessageKey } from "@/core/i18n";
+import { effectiveLocale, LOCALE_OPTIONS, useI18n, type MessageKey } from "@/core/i18n";
+import { getUserGuideMarkdown, USER_GUIDE_VIRTUAL_PATH } from "@/core/docs/userGuideMarkdown";
 import {
   APP_AUTHOR,
   APP_AUTHOR_URL,
@@ -53,12 +56,30 @@ import {
 } from "@/core/update/updater";
 import { ipc, isTauriRuntime, type DetectedShellInfo, type HistoryStats } from "@/core/ipc/client";
 import { useSettingsStore } from "@/stores/settings";
+import { useTabsStore } from "@/stores/tabs";
+import { useWorkspaceStore } from "@/stores/workspace";
 
 const props = defineProps<{ open: boolean }>();
 const emit = defineEmits<{ (e: "close"): void }>();
 
 const settings = useSettingsStore();
+const tabsStore = useTabsStore();
+const wsStore = useWorkspaceStore();
 const { t } = useI18n();
+
+async function handlePickCustomImageDir() {
+  if (!isTauriRuntime()) return;
+  const picked = await ipc.pickFolderDialog(t("settings.customImgPath"));
+  if (picked) {
+    settings.state.imageCustomAbsPath = picked;
+  }
+}
+
+function handleOpenUserGuide() {
+  const guide = getUserGuideMarkdown(effectiveLocale.value);
+  tabsStore.openVirtualMarkdown(USER_GUIDE_VIRTUAL_PATH, guide.title, guide.content);
+  emit("close");
+}
 const activeTab = ref<"theme" | "editor" | "shortcuts" | "terminal" | "about">("theme");
 const detectedShells = ref<DetectedShellInfo[]>([]);
 const historyCacheStats = ref<HistoryStats>({ totalSnapshots: 0, totalBytes: 0 });
@@ -456,6 +477,8 @@ async function handleCheckUpdate() {
   }
 }
 
+const settingsBackdropDown = ref(false);
+
 onBeforeUnmount(() => {
   stopRecordingShortcut();
   window.removeEventListener("mousemove", onGesturePadMove, true);
@@ -465,8 +488,13 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
-    <div v-if="open" class="settings-backdrop" @click="stopRecordingShortcut(); emit('close')">
-      <div class="settings-modal" @click.stop>
+    <div
+      v-if="open"
+      class="settings-backdrop"
+      @mousedown="settingsBackdropDown = $event.target === $event.currentTarget"
+      @mouseup="if (settingsBackdropDown && $event.target === $event.currentTarget) { stopRecordingShortcut(); emit('close'); } settingsBackdropDown = false"
+    >
+      <div class="settings-modal">
         <div class="settings-sidebar">
           <div class="settings-brand">{{ t("settings.brand") }}</div>
           <button class="s-nav-item" :class="{ active: activeTab === 'theme' }" @click="activeTab = 'theme'">
@@ -817,12 +845,73 @@ onBeforeUnmount(() => {
                 <option value="noteSubfolder">{{ t("settings.imgNoteSubfolder") }}</option>
                 <option value="sameDir">{{ t("settings.imgSameDir") }}</option>
                 <option value="workspaceSubfolder">{{ t("settings.imgWorkspaceSubfolder") }}</option>
+                <option value="customPath">{{ t("settings.imgCustomPath") }}</option>
               </select>
             </div>
-            <div v-if="settings.state.imageSaveStrategy !== 'sameDir'" class="form-row">
+            <div
+              v-if="settings.state.imageSaveStrategy === 'noteSubfolder' || settings.state.imageSaveStrategy === 'workspaceSubfolder'"
+              class="form-row"
+            >
               <span class="row-label">{{ t("settings.subfolderName") }}</span>
               <input v-model="settings.state.imageSubfolderName" class="pill-input" placeholder="images" />
             </div>
+            <div v-if="settings.state.imageSaveStrategy === 'customPath'" class="form-row">
+              <span class="row-label">{{ t("settings.customImgPath") }}</span>
+              <div class="inline-controls custom-dir-controls">
+                <input
+                  v-model="settings.state.imageCustomAbsPath"
+                  class="pill-input"
+                  :placeholder="t('settings.customImgPathPlaceholder')"
+                />
+                <button class="mini-action-btn" @click="handlePickCustomImageDir">
+                  <FolderOpen :size="13" /> {{ t("settings.browseFolder") }}
+                </button>
+              </div>
+            </div>
+            <div class="form-row">
+              <span class="row-label">{{ t("settings.remoteImgDefaultMode") }}</span>
+              <div class="segmented">
+                <button
+                  :class="{ active: settings.state.remoteImageDownloadMode === 'manual' }"
+                  @click="settings.state.remoteImageDownloadMode = 'manual'"
+                >
+                  {{ t("settings.remoteImgManual") }}
+                </button>
+                <button
+                  :class="{ active: settings.state.remoteImageDownloadMode === 'auto' }"
+                  @click="settings.state.remoteImageDownloadMode = 'auto'"
+                >
+                  {{ t("settings.remoteImgAuto") }}
+                </button>
+              </div>
+            </div>
+            <div v-if="wsStore.workspaces.length > 0" class="ws-remote-img-box">
+              <div class="ws-remote-img-title">{{ t("settings.remoteImgPerWorkspace") }}</div>
+              <div v-for="ws in wsStore.workspaces" :key="ws.id" class="ws-remote-img-row">
+                <span class="ws-remote-img-name" :title="ws.rootPath">{{ ws.name }}</span>
+                <div class="segmented compact">
+                  <button
+                    :class="{ active: !ws.remoteImageMode }"
+                    @click="wsStore.setWorkspaceRemoteImageMode(ws.id, null)"
+                  >
+                    {{ t("settings.remoteImgFollowGlobal") }}
+                  </button>
+                  <button
+                    :class="{ active: ws.remoteImageMode === 'manual' }"
+                    @click="wsStore.setWorkspaceRemoteImageMode(ws.id, 'manual')"
+                  >
+                    {{ t("settings.remoteImgManual") }}
+                  </button>
+                  <button
+                    :class="{ active: ws.remoteImageMode === 'auto' }"
+                    @click="wsStore.setWorkspaceRemoteImageMode(ws.id, 'auto')"
+                  >
+                    {{ t("settings.remoteImgAuto") }}
+                  </button>
+                </div>
+              </div>
+            </div>
+            <p class="setting-hint">{{ t("settings.remoteImgHint") }}</p>
 
             <h2 class="section-title" style="margin-top: 24px">{{ t("settings.traySection") }}</h2>
             <div class="form-row">
@@ -1168,6 +1257,15 @@ onBeforeUnmount(() => {
                 </div>
               </template>
             </div>
+
+            <h2 class="section-title" style="margin-top: 26px">{{ t("settings.helpSection") }}</h2>
+            <p class="setting-hint">{{ t("settings.helpDesc") }}</p>
+            <div class="update-actions-row">
+              <button class="update-check-btn" @click="handleOpenUserGuide">
+                <BookOpen :size="14" />
+                <span>{{ t("settings.openUserGuideBtn") }}</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -1285,6 +1383,42 @@ onBeforeUnmount(() => {
 .pill-input, .pill-select { flex: 1; max-width: 360px; height: 34px; padding: 0 14px; border: 1px solid var(--border-color); border-radius: var(--radius-pill); background: var(--bg-base); color: var(--text-primary); font-size: 13px; outline: none; }
 .pill-input:focus, .pill-select:focus { border-color: var(--accent); }
 .inline-controls { display: flex; align-items: center; gap: 8px; }
+.custom-dir-controls { flex: 1; max-width: 380px; }
+.custom-dir-controls .pill-input { max-width: none; }
+.ws-remote-img-box {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-base);
+  border: 1px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ws-remote-img-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.ws-remote-img-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.ws-remote-img-name {
+  font-size: 12.5px;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1;
+}
+.segmented.compact button {
+  padding: 3px 9px;
+  font-size: 11.5px;
+}
 .num-input { width: 78px; height: 32px; padding: 0 10px; border: 1px solid var(--border-color); border-radius: var(--radius-sm); background: var(--bg-base); color: var(--text-primary); font-size: 13px; }
 .unit { font-size: 12px; color: var(--text-muted); }
 .stepper { display: inline-flex; align-items: center; border: 1px solid var(--border-color); border-radius: var(--radius-pill); overflow: hidden; background: var(--bg-base); }

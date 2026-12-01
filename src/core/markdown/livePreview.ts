@@ -7,8 +7,10 @@ import {
   WidgetType,
 } from "@codemirror/view";
 import { RangeSetBuilder, StateEffect, StateField, type Extension } from "@codemirror/state";
+import { marked } from "marked";
 import { toAssetUrl } from "@/core/ipc/client";
 import { highlightCodeBlock } from "@/core/markdown/codeHighlighter";
+import { attachMermaidExportToolbar } from "@/core/export/mermaidExport";
 
 export interface LivePreviewCallbacks {
   getNotePath: () => string | null;
@@ -124,7 +126,9 @@ class BulletWidget extends WidgetType {
     span.textContent = this.depth === 0 ? "•" : this.depth === 1 ? "◦" : "▪";
     return span;
   }
-  ignoreEvent() {
+  ignoreEvent(event: Event) {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest(".folia-mermaid-actions")) return true;
     return false;
   }
 }
@@ -254,7 +258,9 @@ class HrWidget extends WidgetType {
     hr.appendChild(line);
     return hr;
   }
-  ignoreEvent() {
+  ignoreEvent(event: Event) {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest(".folia-mermaid-actions")) return true;
     return false;
   }
 }
@@ -272,7 +278,9 @@ class EmojiWidget extends WidgetType {
     span.textContent = this.emoji;
     return span;
   }
-  ignoreEvent() {
+  ignoreEvent(event: Event) {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest(".folia-mermaid-actions")) return true;
     return false;
   }
 }
@@ -337,7 +345,9 @@ class MathWidget extends WidgetType {
   destroy(dom: HTMLElement) {
     unobserveWidgetResize(dom);
   }
-  ignoreEvent() {
+  ignoreEvent(event: Event) {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest(".folia-mermaid-actions")) return true;
     return false;
   }
 }
@@ -369,6 +379,7 @@ class MermaidWidget extends WidgetType {
           }
           svgEl.style.maxWidth = "100%";
           svgEl.style.height = "auto";
+          attachMermaidExportToolbar(box, () => box.querySelector("svg"));
         }
         // CRITICAL: Inform CodeMirror 6 to re-measure the block height after async SVG render!
         if (view.dom.isConnected) {
@@ -390,7 +401,9 @@ class MermaidWidget extends WidgetType {
   destroy(dom: HTMLElement) {
     unobserveWidgetResize(dom);
   }
-  ignoreEvent() {
+  ignoreEvent(event: Event) {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest(".folia-mermaid-actions")) return true;
     return false;
   }
 }
@@ -504,6 +517,30 @@ class CodeBlockWidget extends WidgetType {
   }
 }
 
+export type TableColumnAlign = "left" | "center" | "right";
+
+export function splitTableRowCells(row: string): string[] {
+  const placeholder = "\u0000FOLIA_PIPE\u0000";
+  return row
+    .trim()
+    .replace(/\\\|/g, placeholder)
+    .replace(/^\|/, "")
+    .replace(/\|$/, "")
+    .split("|")
+    .map((c) => c.trim().replace(new RegExp(placeholder, "g"), "|"));
+}
+
+export function parseTableAlignments(separatorLine: string): TableColumnAlign[] {
+  return splitTableRowCells(separatorLine).map((cell) => {
+    const t = cell.replace(/\s+/g, "");
+    const left = t.startsWith(":");
+    const right = t.endsWith(":");
+    if (left && right) return "center";
+    if (right) return "right";
+    return "left";
+  });
+}
+
 class TableWidget extends WidgetType {
   constructor(readonly rawMarkdown: string) {
     super();
@@ -520,23 +557,19 @@ class TableWidget extends WidgetType {
     const lines = this.rawMarkdown.trim().split("\n");
     if (lines.length < 2) return shell;
 
-    const parseRow = (row: string) =>
-      row
-        .trim()
-        .replace(/^\|/, "")
-        .replace(/\|$/, "")
-        .split("|")
-        .map((c) => c.trim());
-
-    const headers = parseRow(lines[0]);
+    const headers = splitTableRowCells(lines[0]);
+    const alignments = parseTableAlignments(lines[1]);
     const table = document.createElement("table");
     table.className = "folia-md-table";
 
     const thead = document.createElement("thead");
     const trHead = document.createElement("tr");
-    for (const h of headers) {
+    for (let c = 0; c < headers.length; c++) {
       const th = document.createElement("th");
-      th.innerHTML = renderSimpleInlineHtml(h);
+      const align = alignments[c] ?? "left";
+      th.style.textAlign = align;
+      th.setAttribute("align", align);
+      th.innerHTML = renderSimpleInlineHtml(headers[c]);
       trHead.appendChild(th);
     }
     thead.appendChild(trHead);
@@ -544,10 +577,13 @@ class TableWidget extends WidgetType {
 
     const tbody = document.createElement("tbody");
     for (let i = 2; i < lines.length; i++) {
-      const cells = parseRow(lines[i]);
+      const cells = splitTableRowCells(lines[i]);
       const tr = document.createElement("tr");
       for (let c = 0; c < headers.length; c++) {
         const td = document.createElement("td");
+        const align = alignments[c] ?? "left";
+        td.style.textAlign = align;
+        td.setAttribute("align", align);
         td.innerHTML = renderSimpleInlineHtml(cells[c] ?? "");
         tr.appendChild(td);
       }
@@ -557,17 +593,126 @@ class TableWidget extends WidgetType {
     wrap.appendChild(table);
     return shell;
   }
-  ignoreEvent() {
+  ignoreEvent(event: Event) {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest(".folia-mermaid-actions")) return true;
     return false;
   }
 }
 
-function renderSimpleInlineHtml(text: string): string {
+export interface ParsedDetailsBlock {
+  defaultOpen: boolean;
+  summary: string;
+  bodyMarkdown: string;
+}
+
+export function parseDetailsBlock(rawBlock: string): ParsedDetailsBlock {
+  const openTagMatch = /^<details(\s[^>]*)?>/i.exec(rawBlock.trim());
+  const attrs = openTagMatch?.[1] ?? "";
+  const defaultOpen = /\bopen\b/i.test(attrs);
+  const inner = rawBlock
+    .trim()
+    .replace(/^<details(?:\s[^>]*)?>\s*/i, "")
+    .replace(/\s*<\/details>\s*$/i, "");
+  const sumMatch = /<summary(?:\s[^>]*)?>([\s\S]*?)<\/summary>/i.exec(inner);
+  const summary = sumMatch ? sumMatch[1].trim() : "详细内容";
+  const bodyMarkdown = sumMatch
+    ? (inner.slice(0, sumMatch.index) + inner.slice(sumMatch.index + sumMatch[0].length)).trim()
+    : inner.trim();
+  return { defaultOpen, summary, bodyMarkdown };
+}
+
+class DetailsWidget extends WidgetType {
+  constructor(
+    readonly rawMarkdown: string,
+    readonly notePath: string | null,
+    readonly onImageClick?: (src: string, alt: string) => void
+  ) {
+    super();
+  }
+  eq(other: DetailsWidget) {
+    return other.rawMarkdown === this.rawMarkdown && other.notePath === this.notePath;
+  }
+  toDOM(view: EditorView) {
+    const shell = document.createElement("div");
+    shell.className = "folia-block-shell";
+    const details = document.createElement("details");
+    details.className = "folia-md-details";
+    const parsed = parseDetailsBlock(this.rawMarkdown);
+    if (parsed.defaultOpen) details.open = true;
+
+    const summaryEl = document.createElement("summary");
+    summaryEl.className = "folia-md-summary";
+    summaryEl.innerHTML = renderSimpleInlineHtml(parsed.summary);
+    details.appendChild(summaryEl);
+
+    const bodyEl = document.createElement("div");
+    bodyEl.className = "folia-md-details-body";
+    try {
+      const rendered = marked.parse(parsed.bodyMarkdown, { gfm: true, breaks: true, async: false });
+      bodyEl.innerHTML = typeof rendered === "string" ? rendered : escapeHtml(parsed.bodyMarkdown);
+    } catch {
+      bodyEl.textContent = parsed.bodyMarkdown;
+    }
+
+    // Resolve images inside collapsed body
+    for (const img of Array.from(bodyEl.querySelectorAll("img"))) {
+      const srcAttr = img.getAttribute("src") || "";
+      const resolved = resolveImageSrc(srcAttr, this.notePath);
+      img.src = resolved;
+      img.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.onImageClick?.(resolved, img.alt || "");
+      });
+    }
+
+    // Apply syntax highlighting to code blocks inside collapsed body
+    for (const codeEl of Array.from(bodyEl.querySelectorAll("pre > code"))) {
+      const cls = codeEl.className || "";
+      const langM = /language-([^\s]+)/.exec(cls);
+      const lang = langM ? langM[1] : "";
+      const rawCode = codeEl.textContent || "";
+      const hl = highlightCodeBlock(rawCode, lang);
+      codeEl.classList.add("folia-hl-code");
+      codeEl.innerHTML = hl.lines.join("\n");
+      if (hl.pending) {
+        void hl.pending.then((readyLines) => {
+          if (codeEl.isConnected) codeEl.innerHTML = readyLines.join("\n");
+        });
+      }
+    }
+
+    details.appendChild(bodyEl);
+    details.addEventListener("toggle", () => {
+      if (view.dom.isConnected) {
+        requestAnimationFrame(() => view.requestMeasure());
+      }
+    });
+
+    shell.appendChild(details);
+    observeWidgetResize(shell, view);
+    return shell;
+  }
+  destroy(dom: HTMLElement) {
+    unobserveWidgetResize(dom);
+  }
+  ignoreEvent(event: Event) {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest("summary") || target?.closest("a") || target?.closest("img")) {
+      return true;
+    }
+    return false;
+  }
+}
+
+export function renderSimpleInlineHtml(text: string): string {
   const codeTokens: string[] = [];
   let out = escapeHtml(text).replace(/`([^`]+)`/g, (_m, inner) => {
     const idx = codeTokens.push(`<code>${inner}</code>`) - 1;
     return `\u0000CODE${idx}\u0000`;
   });
+  // Support manual line breaks via <br>, <BR>, <br/>, <br /> outside inline code spans
+  out = out.replace(/&lt;br\s*\/?&gt;/gi, "<br>");
   out = out.replace(/\*\*\*((?:[^*]|\*(?!\*\*))+?)\*\*\*/g, "<strong><em>$1</em></strong>");
   out = out.replace(/\*\*((?:[^*]|\*(?!\*))+?)\*\*/g, "<strong>$1</strong>");
   out = out.replace(/(?<!\*)\*([^*]+)\*(?!\*)/g, "<em>$1</em>");
@@ -602,7 +747,9 @@ class CalloutBadgeWidget extends WidgetType {
     el.textContent = this.showKindText ? `${icon} ${this.kind}` : `${icon} `;
     return el;
   }
-  ignoreEvent() {
+  ignoreEvent(event: Event) {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest(".folia-mermaid-actions")) return true;
     return false;
   }
 }
@@ -1066,9 +1213,15 @@ function buildLineAndInlineDecorations(
             }
           }
         } else if (/^\s*>/.test(text)) {
-          items.push({ from: line.from, to: line.from, kind: "line", deco: Decoration.line({ class: "cm-md-quote-line" }) });
-          const qm = /^\s*>\s?/.exec(text);
+          const qm = /^(\s*(?:>\s*)+)/.exec(text);
           if (qm) {
+            const quoteDepth = Math.min(5, (qm[1].match(/>/g) || []).length);
+            items.push({
+              from: line.from,
+              to: line.from,
+              kind: "line",
+              deco: Decoration.line({ class: `cm-md-quote-line cm-md-quote-d${quoteDepth}` }),
+            });
             protectedSpans.push({ start: line.from, end: line.from + qm[0].length });
             if (live && !lineActive) {
               items.push({ from: line.from, to: line.from + qm[0].length, kind: "replace", deco: Decoration.replace({}) });
@@ -1872,6 +2025,44 @@ function createBlockWidgetsField(cb: LivePreviewCallbacks) {
           if (!isSelIn(blockFrom, blockTo)) {
             const tex = state.sliceDoc(line.to + 1, doc.line(endLn).from).trim();
             builder.add(blockFrom, blockTo, Decoration.replace({ widget: new MathWidget(tex, true), block: true }));
+          }
+          ln = endLn + 1;
+          continue;
+        }
+      }
+
+      if (/^<details(?:\s[^>]*)?>$/i.test(trimmed)) {
+        let depth = 1;
+        let endLn = ln + 1;
+        let innerFence: string | null = null;
+        while (endLn <= doc.lines && depth > 0) {
+          const lt = doc.line(endLn).text.trim();
+          const fm = /^(`{3,}|~{3,})/.exec(lt);
+          if (fm) {
+            if (!innerFence) innerFence = fm[1][0];
+            else if (lt.startsWith(innerFence.repeat(3)) && lt.replace(new RegExp(`\\${innerFence}`, "g"), "").trim() === "") {
+              innerFence = null;
+            }
+          } else if (!innerFence) {
+            if (/^<details(?:\s[^>]*)?>$/i.test(lt)) depth++;
+            else if (/^<\/details>$/i.test(lt)) depth--;
+          }
+          if (depth === 0) break;
+          endLn++;
+        }
+        if (depth === 0 && endLn <= doc.lines) {
+          const blockFrom = line.from;
+          const blockTo = doc.line(endLn).to;
+          if (!isSelIn(blockFrom, blockTo)) {
+            const rawDetails = state.sliceDoc(blockFrom, blockTo);
+            builder.add(
+              blockFrom,
+              blockTo,
+              Decoration.replace({
+                widget: new DetailsWidget(rawDetails, cb.getNotePath(), cb.onImageClick),
+                block: true,
+              })
+            );
           }
           ln = endLn + 1;
           continue;

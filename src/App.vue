@@ -10,9 +10,13 @@ import HistoryModal from "@/components/HistoryModal.vue";
 import GlobalTooltip from "@/components/GlobalTooltip.vue";
 import { tabDragState } from "@/core/ui/tabDrag";
 import { ipc, isTauriRuntime, parseIpcError } from "@/core/ipc/client";
-import { getEffectiveShortcuts, matchesCombo } from "@/core/shortcuts/keymap";
+import {
+  getEffectiveShortcuts,
+  matchesCombo,
+  shouldBlockNativeBrowserShortcut,
+} from "@/core/shortcuts/keymap";
 import { MouseGestureController } from "@/core/gestures/mouseGestures";
-import { buildStandaloneHtmlDocument, printMarkdownToPdf } from "@/core/export/exporter";
+import { buildStandaloneHtmlDocument, buildWordDocument, printMarkdownToPdf } from "@/core/export/exporter";
 import { checkGithubUpdate } from "@/core/update/updater";
 import { useSettingsStore, registerConfigPersistHook } from "@/stores/settings";
 import { useWorkspaceStore, isValidSortOrder, type SortOrder } from "@/stores/workspace";
@@ -34,6 +38,7 @@ let sidebarHideTimer: ReturnType<typeof setTimeout> | null = null;
 const settingsOpen = ref(false);
 const quickOpenVisible = ref(false);
 const lightbox = ref<{ src: string; alt: string } | null>(null);
+const lightboxBackdropDown = ref(false);
 const sidebarRef = ref<InstanceType<typeof Sidebar> | null>(null);
 const paneRefs = ref<Record<string, InstanceType<typeof EditorPaneView> | null>>({});
 const panesContainerRef = ref<HTMLElement | null>(null);
@@ -215,14 +220,14 @@ async function persistFullConfig() {
     const serializablePanes = tabsStore.panes
       .map((pane) => {
         const tabs = pane.tabs
-          .filter((t) => t.kind !== "terminal")
+          .filter((t) => t.kind !== "terminal" && !t.isVirtual)
           .map((t) => ({
             path: t.path,
             workspaceId: t.workspaceId,
             pinned: t.pinned,
             editMode: t.editMode,
           }));
-        const activeTab = pane.tabs.find((t) => t.id === pane.activeTabId && t.kind !== "terminal");
+        const activeTab = pane.tabs.find((t) => t.id === pane.activeTabId && t.kind !== "terminal" && !t.isVirtual);
         return {
           activePath: activeTab?.path ?? tabs[tabs.length - 1]?.path ?? null,
           tabs,
@@ -260,6 +265,7 @@ async function persistFullConfig() {
         rootPath: w.rootPath,
         collapsed: w.collapsed,
         ...(w.sortOrder ? { sortOrder: w.sortOrder } : {}),
+        ...(w.remoteImageMode ? { remoteImageMode: w.remoteImageMode } : {}),
       })),
       sortOrder: wsStore.sortOrder,
       folderSortOrders: { ...wsStore.folderSortOrders },
@@ -302,6 +308,7 @@ async function hydrateApp() {
             rootPath: string;
             collapsed?: boolean;
             sortOrder?: unknown;
+            remoteImageMode?: unknown;
           }>
         );
       }
@@ -378,6 +385,28 @@ async function handleExportPdf(tabId?: string) {
   }
 }
 
+async function handleExportWord(tabId?: string) {
+  const tab = tabId ? tabsStore.allOpenTabs.find((t) => t.id === tabId) : tabsStore.activeTab;
+  if (!tab || tab.kind !== "markdown") {
+    tabsStore.showToast(t("app.needMarkdownDoc"));
+    return;
+  }
+  const defaultName = tab.name.replace(/\.[^.]+$/, "") + ".doc";
+  const target = await ipc.pickSaveWordDialog(defaultName);
+  if (!target) return;
+  try {
+    const docHtml = await buildWordDocument(
+      tab.name.replace(/\.[^.]+$/, ""),
+      tab.content,
+      tab.path
+    );
+    await ipc.exportHtmlFile(target, docHtml);
+    tabsStore.showToast(t("app.exportedWord", { path: target }));
+  } catch (err) {
+    tabsStore.showToast(t("app.exportWordFailed", { msg: parseIpcError(err).message }), 3500);
+  }
+}
+
 async function handleQuickNewNote() {
   const firstWs = wsStore.workspaces[0];
   if (!firstWs) {
@@ -396,64 +425,142 @@ async function handleQuickNewNote() {
   }
 }
 
-function handleGlobalKeydown(e: KeyboardEvent) {
-  // Pause global shortcuts while SettingsModal is open (e.g., recording a new shortcut)
-  if (settingsOpen.value) return;
+function toggleLightDarkAppearance() {
+  const isDark =
+    settings.state.appearance === "dark" ||
+    (settings.state.appearance === "auto" &&
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-color-scheme: dark)").matches);
+  settings.state.appearance = isDark ? "light" : "dark";
+}
 
-  const activeBindings = getEffectiveShortcuts(settings.state.customShortcuts);
-  for (const s of activeBindings) {
-    if (!matchesCombo(e, s.combo)) continue;
-    e.preventDefault();
-    switch (s.id) {
-      case "save":
-        if (tabsStore.activeTab) void tabsStore.saveTab(tabsStore.activeTab.id, false, true);
-        break;
-      case "newNote":
-        void handleQuickNewNote();
-        break;
-      case "closeTab":
-        if (tabsStore.activeTab) void tabsStore.closeTab(tabsStore.activeTab.paneId, tabsStore.activeTab.id);
-        break;
-      case "quickOpen":
-        quickOpenVisible.value = true;
-        break;
-      case "globalSearch":
-        sidebarVisible.value = true;
-        if (settings.state.sidebarAutoHide) openAutoHideSidebar();
-        sidebarRef.value?.focusGlobalSearch();
-        break;
-      case "toggleMode":
-        tabsStore.toggleActiveTabMode();
-        break;
-      case "toggleSidebar":
-        sidebarVisible.value = !sidebarVisible.value;
-        break;
-      case "toggleOutline":
-        settings.state.showOutline = !settings.state.showOutline;
-        break;
-      case "toggleMinimap":
-        settings.state.showMinimap = !settings.state.showMinimap;
-        break;
-      case "toggleAttachments":
-        settings.state.showAttachmentsBar = !settings.state.showAttachmentsBar;
-        break;
-      case "splitRight":
-        tabsStore.toggleSplit("vertical");
-        break;
-      case "splitDown":
-        tabsStore.toggleSplit("horizontal");
-        break;
-      case "openSettings":
-        settingsOpen.value = true;
-        break;
-      case "exportHtml":
-        void handleExportHtml();
-        break;
-      case "exportPdf":
-        void handleExportPdf();
-        break;
+function triggerOpenFolderJump() {
+  sidebarVisible.value = true;
+  if (settings.state.sidebarAutoHide) {
+    openAutoHideSidebar();
+  }
+  void nextTick(() => {
+    sidebarRef.value?.openFolderJump();
+  });
+}
+
+function triggerOpenActiveHistory() {
+  const tab = tabsStore.activeTab;
+  if (tab && !tab.isVirtual && tab.kind === "markdown") {
+    tabsStore.openHistoryModal(tab.id);
+  }
+}
+
+function triggerDownloadActiveRemoteImages() {
+  const tab = tabsStore.activeTab;
+  if (!tab || tab.kind !== "markdown" || tab.isVirtual) return;
+  void tabsStore.localizeRemoteImagesInTab(tab.id, {
+    forceRetry: true,
+    saveAfter: false,
+    silentIfNone: false,
+  });
+}
+
+function triggerOpenActiveFindBar(withReplace: boolean) {
+  const tab = tabsStore.activeTab;
+  if (
+    tab &&
+    (tab.kind === "markdown" ||
+      tab.kind === "other" ||
+      (tab.kind === "html" && tab.editMode === "source"))
+  ) {
+    paneRefs.value[tabsStore.activePaneId]?.openFindBar(withReplace);
+  }
+}
+
+function handleGlobalKeydown(e: KeyboardEvent) {
+  const targetEl = e.target as HTMLElement | null;
+  const inTerminal = Boolean(targetEl?.closest(".xterm"));
+
+  // Pause global app shortcuts while SettingsModal is open (e.g., recording a new shortcut)
+  if (!settingsOpen.value) {
+    const activeBindings = getEffectiveShortcuts(settings.state.customShortcuts);
+    for (const s of activeBindings) {
+      if (!matchesCombo(e, s.combo)) continue;
+      e.preventDefault();
+      switch (s.id) {
+        case "save":
+          if (tabsStore.activeTab) void tabsStore.saveTab(tabsStore.activeTab.id, false, true);
+          break;
+        case "newNote":
+          void handleQuickNewNote();
+          break;
+        case "closeTab":
+          if (tabsStore.activeTab) void tabsStore.closeTab(tabsStore.activeTab.paneId, tabsStore.activeTab.id);
+          break;
+        case "find":
+          triggerOpenActiveFindBar(false);
+          break;
+        case "replace":
+          triggerOpenActiveFindBar(true);
+          break;
+        case "quickOpen":
+          quickOpenVisible.value = true;
+          break;
+        case "globalSearch":
+          sidebarVisible.value = true;
+          if (settings.state.sidebarAutoHide) openAutoHideSidebar();
+          sidebarRef.value?.focusGlobalSearch();
+          break;
+        case "toggleMode":
+          tabsStore.toggleActiveTabMode();
+          break;
+        case "toggleSidebar":
+          sidebarVisible.value = !sidebarVisible.value;
+          break;
+        case "toggleOutline":
+          settings.state.showOutline = !settings.state.showOutline;
+          break;
+        case "toggleMinimap":
+          settings.state.showMinimap = !settings.state.showMinimap;
+          break;
+        case "toggleAttachments":
+          settings.state.showAttachmentsBar = !settings.state.showAttachmentsBar;
+          break;
+        case "splitRight":
+          tabsStore.toggleSplit("vertical");
+          break;
+        case "splitDown":
+          tabsStore.toggleSplit("horizontal");
+          break;
+        case "openSettings":
+          settingsOpen.value = true;
+          break;
+        case "openFolderJump":
+          triggerOpenFolderJump();
+          break;
+        case "openHistory":
+          triggerOpenActiveHistory();
+          break;
+        case "downloadRemoteImages":
+          triggerDownloadActiveRemoteImages();
+          break;
+        case "toggleTheme":
+          toggleLightDarkAppearance();
+          break;
+        case "exportHtml":
+          void handleExportHtml();
+          break;
+        case "exportPdf":
+          void handleExportPdf();
+          break;
+        case "exportWord":
+          void handleExportWord();
+          break;
+      }
+      return;
     }
-    return;
+  }
+
+  // Block leaked WebView2 / Chromium browser-native shortcuts (Ctrl+G, F3, F7, Ctrl+J, Ctrl+U, Ctrl+O, F5/Ctrl+R, etc.)
+  // Skip when already handled by editor/recorder or when typing inside the embedded terminal.
+  if (!e.defaultPrevented && !inTerminal && shouldBlockNativeBrowserShortcut(e, isTauriRuntime())) {
+    e.preventDefault();
   }
 }
 
@@ -502,6 +609,18 @@ onMounted(async () => {
           break;
         case "toggleSidebar":
           sidebarVisible.value = !sidebarVisible.value;
+          break;
+        case "toggleOutline":
+          settings.state.showOutline = !settings.state.showOutline;
+          break;
+        case "toggleTheme":
+          toggleLightDarkAppearance();
+          break;
+        case "openHistory":
+          triggerOpenActiveHistory();
+          break;
+        case "openFolderJump":
+          triggerOpenFolderJump();
           break;
         case "newNote":
           void handleQuickNewNote();
@@ -649,6 +768,7 @@ onBeforeUnmount(() => {
               "
               @export-html="handleExportHtml"
               @export-pdf="handleExportPdf"
+              @export-word="handleExportWord"
               @image-lightbox="(p) => (lightbox = p)"
             />
           </div>
@@ -671,9 +791,14 @@ onBeforeUnmount(() => {
     <GlobalTooltip />
 
     <Teleport to="body">
-      <div v-if="lightbox" class="lightbox-overlay" @click="lightbox = null">
+      <div
+        v-if="lightbox"
+        class="lightbox-overlay"
+        @mousedown="lightboxBackdropDown = $event.target === $event.currentTarget"
+        @mouseup="if (lightboxBackdropDown && $event.target === $event.currentTarget) lightbox = null; lightboxBackdropDown = false"
+      >
         <button class="lightbox-close" @click="lightbox = null"><X :size="20" /></button>
-        <img :src="lightbox.src" :alt="lightbox.alt" class="lightbox-img" @click.stop />
+        <img :src="lightbox.src" :alt="lightbox.alt" class="lightbox-img" />
         <div v-if="lightbox.alt" class="lightbox-caption">{{ lightbox.alt }}</div>
       </div>
 

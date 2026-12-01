@@ -14,14 +14,30 @@ import {
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { html as htmlLanguage } from "@codemirror/lang-html";
-import { HighlightStyle, syntaxHighlighting, bracketMatching } from "@codemirror/language";
+import { HighlightStyle, syntaxHighlighting, bracketMatching, foldEffect, unfoldEffect } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
-import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
+import {
+  SearchQuery,
+  findNext,
+  findPrevious,
+  highlightSelectionMatches,
+  replaceAll,
+  replaceNext,
+  search,
+  setSearchQuery,
+} from "@codemirror/search";
 import { autocompletion } from "@codemirror/autocomplete";
+import { ChevronDown, ChevronRight } from "lucide-vue-next";
 import {
   createMarkdownLivePreviewExtension,
   refreshLivePreviewEffect,
 } from "@/core/markdown/livePreview";
+import {
+  computeStickyHeadingChain,
+  createMarkdownHeadingFoldExtension,
+  getFoldedHeadingLines,
+  toggleHeadingFold,
+} from "@/core/markdown/headingFolding";
 import { resolveCodeLanguageForMarkdown } from "@/core/markdown/codeHighlighter";
 import {
   findWikilinkFile,
@@ -29,11 +45,13 @@ import {
   parseWikilinkTarget,
 } from "@/core/markdown/wikilinks";
 import { createImageHoverPreviewExtension } from "@/core/markdown/imageHoverPreview";
+import { listUniqueRemoteImageUrls } from "@/core/markdown/remoteImages";
 import { createMarkdownCompletionSource } from "@/core/markdown/slashCommands";
 import {
   markdownFormatKeymap,
   columnEditingKeymap,
   markdownAutoSurroundExtension,
+  orderedListAutoRenumberExtension,
 } from "@/core/markdown/formatCommands";
 import { extractOutline, findAnchorLine, type HeadingItem } from "@/core/markdown/outline";
 import { ipc, parseIpcError } from "@/core/ipc/client";
@@ -43,6 +61,7 @@ import { useWorkspaceStore } from "@/stores/workspace";
 import { useTabsStore } from "@/stores/tabs";
 import { useI18n } from "@/core/i18n";
 import Minimap from "./Minimap.vue";
+import EditorFindBar from "./EditorFindBar.vue";
 
 const { t } = useI18n();
 
@@ -60,9 +79,27 @@ const wsStore = useWorkspaceStore();
 const tabsStore = useTabsStore();
 
 const hostRef = ref<HTMLDivElement | null>(null);
+const findBarRef = ref<InstanceType<typeof EditorFindBar> | null>(null);
 const scrollRatio = ref(0);
 const viewportRatio = ref(0.25);
 const activeLine = ref(1);
+
+// Sticky heading breadcrumb chain + folded heading lines
+const docHeadings = ref<HeadingItem[]>([]);
+const stickyHeadings = ref<HeadingItem[]>([]);
+const foldedHeadingLines = ref<Set<number>>(new Set());
+
+// Custom localized top-right Find & Replace state
+const findBarOpen = ref(false);
+const findShowReplace = ref(false);
+const findQuery = ref("");
+const findReplaceText = ref("");
+const findCaseSensitive = ref(false);
+const findWholeWord = ref(false);
+const findRegexp = ref(false);
+const findMatchCount = ref(0);
+const findCurrentIdx = ref(0);
+const findInvalidRegex = ref(false);
 
 let view: EditorView | null = null;
 let suppressDocChange = false;
@@ -207,7 +244,7 @@ function insertTextAtCursor(snippet: string) {
   view.focus();
 }
 
-defineExpose({ scrollToLine, scrollToTop, scrollToBottom, insertTextAtCursor });
+defineExpose({ scrollToLine, scrollToTop, scrollToBottom, insertTextAtCursor, openFindBar });
 
 function emitMetrics(state: EditorState) {
   const pos = state.selection.main.head;
@@ -219,6 +256,187 @@ function emitMetrics(state: EditorState) {
   emit("cursor-change", { line: line.number, col: pos - line.from + 1, words: cjk + latin, chars: text.length });
 }
 
+function updateStickyHeadings() {
+  if (!view || props.tab.kind !== "markdown" || docHeadings.value.length === 0) {
+    if (stickyHeadings.value.length > 0) stickyHeadings.value = [];
+    return;
+  }
+  const scrollTop = view.scrollDOM.scrollTop;
+  if (scrollTop <= 10) {
+    if (stickyHeadings.value.length > 0) stickyHeadings.value = [];
+    return;
+  }
+  const block = view.lineBlockAtHeight(scrollTop + 4);
+  const topLine = view.state.doc.lineAt(block.from).number;
+  const effectiveTopLine = block.top < scrollTop - 4 ? topLine + 1 : topLine;
+  const nextChain = computeStickyHeadingChain(docHeadings.value, effectiveTopLine, 3);
+  const prev = stickyHeadings.value;
+  if (
+    prev.length !== nextChain.length ||
+    prev.some((h, idx) => h.line !== nextChain[idx].line || h.text !== nextChain[idx].text)
+  ) {
+    stickyHeadings.value = nextChain;
+  }
+}
+
+function handleStickyJump(lineNum: number) {
+  scrollToLine(lineNum);
+}
+
+function handleStickyToggleFold(lineNum: number) {
+  if (!view) return;
+  toggleHeadingFold(view, lineNum);
+  foldedHeadingLines.value = getFoldedHeadingLines(view.state);
+  requestAnimationFrame(() => updateScrollMetrics());
+}
+
+function buildCurrentSearchQuery(): SearchQuery {
+  return new SearchQuery({
+    search: findQuery.value,
+    replace: findReplaceText.value,
+    caseSensitive: findCaseSensitive.value,
+    wholeWord: findWholeWord.value,
+    regexp: findRegexp.value,
+  });
+}
+
+function recomputeFindCounts(q: SearchQuery) {
+  if (!view || !findBarOpen.value || !findQuery.value) {
+    findMatchCount.value = 0;
+    findCurrentIdx.value = 0;
+    return;
+  }
+  if (!q.valid) {
+    findInvalidRegex.value = true;
+    findMatchCount.value = 0;
+    findCurrentIdx.value = 0;
+    return;
+  }
+  findInvalidRegex.value = false;
+  const cursor = q.getCursor(view.state.doc);
+  const sel = view.state.selection.main;
+  let total = 0;
+  let current = 0;
+  let nextItem = cursor.next();
+  while (!nextItem.done) {
+    total++;
+    const { from, to } = nextItem.value;
+    if (current === 0 && from === sel.from && to === sel.to) {
+      current = total;
+    } else if (current === 0 && from >= sel.from) {
+      current = total;
+    }
+    if (total >= 1000) break;
+    nextItem = cursor.next();
+  }
+  findMatchCount.value = total;
+  findCurrentIdx.value = total === 0 ? 0 : current || 1;
+}
+
+function syncSearchToEditor(jumpToNearest = false) {
+  if (!view) return;
+  const q = buildCurrentSearchQuery();
+  if (!q.valid) {
+    findInvalidRegex.value = true;
+    findMatchCount.value = 0;
+    findCurrentIdx.value = 0;
+    return;
+  }
+  findInvalidRegex.value = false;
+  view.dispatch({ effects: setSearchQuery.of(q) });
+  if (jumpToNearest && findQuery.value) {
+    const sel = view.state.selection.main;
+    const cursor = q.getCursor(view.state.doc, sel.from);
+    let hit = cursor.next();
+    if (hit.done) {
+      hit = q.getCursor(view.state.doc, 0).next();
+    }
+    if (!hit.done) {
+      view.dispatch({
+        selection: { anchor: hit.value.from, head: hit.value.to },
+        effects: EditorView.scrollIntoView(hit.value.from, { y: "center" }),
+      });
+    }
+  }
+  recomputeFindCounts(q);
+}
+
+function openFindBar(withReplace = false) {
+  if (view) {
+    const sel = view.state.selection.main;
+    if (!sel.empty && sel.to - sel.from <= 120) {
+      const selected = view.state.sliceDoc(sel.from, sel.to);
+      if (!selected.includes("\n")) {
+        findQuery.value = selected;
+      }
+    }
+  }
+  findBarOpen.value = true;
+  if (withReplace && !props.tab.readOnly) {
+    findShowReplace.value = true;
+  }
+  syncSearchToEditor(false);
+  findBarRef.value?.focusFindInput(true);
+}
+
+function closeFindBar() {
+  if (!findBarOpen.value) return;
+  findBarOpen.value = false;
+  findMatchCount.value = 0;
+  findCurrentIdx.value = 0;
+  findInvalidRegex.value = false;
+  if (view) {
+    view.dispatch({ effects: setSearchQuery.of(new SearchQuery({ search: "" })) });
+    view.focus();
+  }
+}
+
+function handleFindNext() {
+  if (!view || !findQuery.value) return;
+  const q = buildCurrentSearchQuery();
+  if (!q.valid) return;
+  view.dispatch({ effects: setSearchQuery.of(q) });
+  findNext(view);
+  recomputeFindCounts(q);
+}
+
+function handleFindPrev() {
+  if (!view || !findQuery.value) return;
+  const q = buildCurrentSearchQuery();
+  if (!q.valid) return;
+  view.dispatch({ effects: setSearchQuery.of(q) });
+  findPrevious(view);
+  recomputeFindCounts(q);
+}
+
+function handleReplaceOne() {
+  if (!view || props.tab.readOnly || !findQuery.value) return;
+  const q = buildCurrentSearchQuery();
+  if (!q.valid) return;
+  view.dispatch({ effects: setSearchQuery.of(q) });
+  replaceNext(view);
+  recomputeFindCounts(q);
+}
+
+function handleReplaceAll() {
+  if (!view || props.tab.readOnly || !findQuery.value) return;
+  const q = buildCurrentSearchQuery();
+  if (!q.valid) return;
+  view.dispatch({ effects: setSearchQuery.of(q) });
+  replaceAll(view);
+  recomputeFindCounts(q);
+}
+
+watch(
+  [findQuery, findCaseSensitive, findWholeWord, findRegexp],
+  () => {
+    if (findBarOpen.value) syncSearchToEditor(true);
+  }
+);
+watch(findReplaceText, () => {
+  if (findBarOpen.value) syncSearchToEditor(false);
+});
+
 function updateScrollMetrics() {
   if (!view) return;
   const dom = view.scrollDOM;
@@ -226,6 +444,7 @@ function updateScrollMetrics() {
   scrollRatio.value = Math.max(0, Math.min(1, dom.scrollTop / maxScroll));
   viewportRatio.value = Math.max(0.08, Math.min(1, dom.clientHeight / Math.max(1, dom.scrollHeight)));
   emit("scroll-ratio", scrollRatio.value);
+  updateStickyHeadings();
 }
 
 function handleMinimapSeek(ratio: number) {
@@ -252,6 +471,7 @@ async function handleImageBlobSave(blob: Blob, suggestedName?: string) {
       workspaceRoot: wsRoot,
       strategy: settings.state.imageSaveStrategy,
       customDir: settings.state.imageSubfolderName,
+      customAbsPath: settings.state.imageCustomAbsPath || null,
       suggestedName: suggestedName ?? null,
       ext,
       base64Data: base64,
@@ -267,22 +487,44 @@ async function handleImageBlobSave(blob: Blob, suggestedName?: string) {
 }
 
 function handleDomPaste(event: ClipboardEvent): boolean {
+  if (props.tab.readOnly) return false;
   const items = event.clipboardData?.items;
-  if (!items) return false;
-  for (const item of Array.from(items)) {
-    if (item.type.startsWith("image/")) {
-      const blob = item.getAsFile();
-      if (blob) {
-        event.preventDefault();
-        void handleImageBlobSave(blob);
-        return true;
+  if (items) {
+    for (const item of Array.from(items)) {
+      if (item.type.startsWith("image/")) {
+        const blob = item.getAsFile();
+        if (blob) {
+          event.preventDefault();
+          void handleImageBlobSave(blob);
+          return true;
+        }
       }
+    }
+  }
+
+  // Auto-download remote images when pasting Markdown/HTML text in an "auto" vault
+  const plainText = event.clipboardData?.getData("text/plain") ?? "";
+  if (plainText && listUniqueRemoteImageUrls(plainText).length > 0) {
+    const mode = wsStore.getEffectiveRemoteImageMode(
+      props.tab.workspaceId,
+      settings.state.remoteImageDownloadMode
+    );
+    if (mode === "auto") {
+      const targetTabId = props.tab.id;
+      setTimeout(() => {
+        void tabsStore.localizeRemoteImagesInTab(targetTabId, {
+          forceRetry: false,
+          saveAfter: false,
+          silentIfNone: true,
+        });
+      }, 140);
     }
   }
   return false;
 }
 
 function handleDomDrop(event: DragEvent): boolean {
+  if (props.tab.readOnly) return false;
   const dt = event.dataTransfer;
   if (!dt) return false;
 
@@ -335,6 +577,7 @@ function mountEditor() {
     extensions: [
       lineNumbersComp.of(settings.state.showLineNumbers ? lineNumbers() : []),
       wordWrapComp.of(settings.state.wordWrap ? EditorView.lineWrapping : []),
+      ...(props.tab.readOnly ? [EditorState.readOnly.of(true)] : []),
       history(),
       EditorState.allowMultipleSelections.of(true),
       drawSelection(),
@@ -344,22 +587,54 @@ function mountEditor() {
       highlightActiveLine(),
       highlightActiveLineGutter(),
       highlightSelectionMatches(),
+      search(),
       bracketMatching(),
       syntaxHighlighting(foliaHighlightStyle),
       langExt,
       ...(isMarkdown ? [autocompletion({ override: [completionSource], activateOnTyping: true })] : []),
       keymap.of([
+        {
+          key: "F3",
+          run: () => {
+            if (findBarOpen.value) {
+              handleFindNext();
+              return true;
+            }
+            return false;
+          },
+        },
+        {
+          key: "Shift-F3",
+          run: () => {
+            if (findBarOpen.value) {
+              handleFindPrev();
+              return true;
+            }
+            return false;
+          },
+        },
+        {
+          key: "Escape",
+          run: () => {
+            if (findBarOpen.value) {
+              closeFindBar();
+              return true;
+            }
+            return false;
+          },
+        },
         ...columnEditingKeymap,
         ...(isMarkdown ? markdownFormatKeymap : []),
         indentWithTab,
         ...defaultKeymap,
         ...historyKeymap,
-        ...searchKeymap,
       ]),
       livePreviewComp.of(buildLivePreviewExt()),
       ...(isMarkdown
         ? [
+            createMarkdownHeadingFoldExtension(),
             markdownAutoSurroundExtension,
+            orderedListAutoRenumberExtension,
             createImageHoverPreviewExtension(() => props.tab.path, () => props.tab.editMode),
           ]
         : []),
@@ -371,7 +646,24 @@ function mountEditor() {
         if (update.docChanged && !suppressDocChange) {
           const text = update.state.doc.toString();
           tabsStore.updateTabContent(props.tab.id, text);
-          if (isMarkdown) emit("outline-change", extractOutline(text));
+          if (isMarkdown) {
+            const nextOutline = extractOutline(text);
+            docHeadings.value = nextOutline;
+            emit("outline-change", nextOutline);
+            updateStickyHeadings();
+          }
+        }
+        const foldChanged = update.transactions.some((tr) =>
+          tr.effects.some((e) => e.is(foldEffect) || e.is(unfoldEffect))
+        );
+        if (foldChanged || update.docChanged) {
+          foldedHeadingLines.value = getFoldedHeadingLines(update.state);
+          if (foldChanged) {
+            requestAnimationFrame(() => updateScrollMetrics());
+          }
+        }
+        if (findBarOpen.value && (update.docChanged || update.selectionSet)) {
+          recomputeFindCounts(buildCurrentSearchQuery());
         }
         if (update.docChanged || update.selectionSet) emitMetrics(update.state);
       }),
@@ -380,7 +672,10 @@ function mountEditor() {
 
   view = new EditorView({ state, parent: hostRef.value });
   view.scrollDOM.addEventListener("scroll", updateScrollMetrics, { passive: true });
-  emit("outline-change", extractOutline(props.tab.content));
+  const initialOutline = extractOutline(props.tab.content);
+  docHeadings.value = initialOutline;
+  emit("outline-change", initialOutline);
+  foldedHeadingLines.value = getFoldedHeadingLines(view.state);
   emitMetrics(view.state);
   updateScrollMetrics();
   if (props.tab.jumpToLine) scrollToLine(props.tab.jumpToLine);
@@ -403,7 +698,10 @@ watch(() => props.tab.content, (newVal) => {
   const cursor = Math.min(view.state.selection.main.head, newVal.length);
   view.dispatch({ changes: { from: 0, to: cur.length, insert: newVal }, selection: { anchor: cursor } });
   suppressDocChange = false;
-  emit("outline-change", extractOutline(newVal));
+  const nextOutline = extractOutline(newVal);
+  docHeadings.value = nextOutline;
+  emit("outline-change", nextOutline);
+  updateStickyHeadings();
 });
 
 watch(() => props.tab.editMode, () => {
@@ -441,7 +739,59 @@ watch(() => props.tab.jumpNonce, () => {
     <div v-if="tab.isLarge" class="large-file-banner">
       当前文件较大（{{ (tab.sizeBytes / 1024).toFixed(0) }} KB），已自动切换为高性能源码模式以保障流畅编辑。
     </div>
+    <div v-if="tab.kind === 'markdown' && stickyHeadings.length > 0" class="sticky-headings-bar">
+      <div class="sticky-headings-inner">
+        <div
+          v-for="(h, idx) in stickyHeadings"
+          :key="`${h.line}-${h.level}`"
+          class="sticky-heading-row"
+          :class="{ 'is-current': idx === stickyHeadings.length - 1 }"
+          :style="{ paddingLeft: `${10 + idx * 14}px` }"
+          :title="t('editor.stickyJumpTip')"
+          @click="handleStickyJump(h.line)"
+        >
+          <button
+            type="button"
+            class="sticky-fold-btn"
+            :class="{ 'is-folded': foldedHeadingLines.has(h.line) }"
+            :title="foldedHeadingLines.has(h.line) ? t('editor.unfoldHeadingTip') : t('editor.foldHeadingTip')"
+            @click.stop="handleStickyToggleFold(h.line)"
+          >
+            <ChevronRight v-if="foldedHeadingLines.has(h.line)" :size="15" :stroke-width="2.4" />
+            <ChevronDown v-else :size="15" :stroke-width="2.4" />
+          </button>
+          <span class="sticky-h-tag">H{{ h.level }}</span>
+          <span class="sticky-h-text">{{ h.text }}</span>
+        </div>
+      </div>
+    </div>
     <div class="editor-body">
+      <EditorFindBar
+        ref="findBarRef"
+        :open="findBarOpen"
+        :show-replace="findShowReplace"
+        :read-only="tab.readOnly"
+        :has-minimap="settings.state.showMinimap && !tab.isLarge"
+        :query="findQuery"
+        :replace-text="findReplaceText"
+        :case-sensitive="findCaseSensitive"
+        :whole-word="findWholeWord"
+        :regexp="findRegexp"
+        :match-count="findMatchCount"
+        :current-match-index="findCurrentIdx"
+        :invalid-regex="findInvalidRegex"
+        @update:query="(v) => (findQuery = v)"
+        @update:replace-text="(v) => (findReplaceText = v)"
+        @update:case-sensitive="(v) => (findCaseSensitive = v)"
+        @update:whole-word="(v) => (findWholeWord = v)"
+        @update:regexp="(v) => (findRegexp = v)"
+        @update:show-replace="(v) => (findShowReplace = v)"
+        @find-next="handleFindNext"
+        @find-prev="handleFindPrev"
+        @replace-one="handleReplaceOne"
+        @replace-all="handleReplaceAll"
+        @close="closeFindBar"
+      />
       <div ref="hostRef" class="cm-host" />
       <Minimap
         v-if="settings.state.showMinimap && !tab.isLarge"
@@ -458,6 +808,75 @@ watch(() => props.tab.jumpNonce, () => {
 <style scoped>
 .editor-wrapper { flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--bg-surface); }
 .large-file-banner { padding: 5px 14px; font-size: 12px; background: var(--accent-soft); color: var(--accent); border-bottom: 1px solid var(--border-color); }
-.editor-body { flex: 1; display: flex; min-height: 0; min-width: 0; overflow: hidden; }
+.sticky-headings-bar {
+  flex-shrink: 0;
+  background: color-mix(in srgb, var(--bg-surface) 94%, var(--bg-base));
+  border-bottom: 1px solid var(--border-color);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
+  z-index: 20;
+  padding: 2px 12px;
+}
+.sticky-headings-inner {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.sticky-heading-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding-right: 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  min-width: 0;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.sticky-heading-row:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.sticky-heading-row.is-current {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.sticky-fold-btn {
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  flex-shrink: 0;
+}
+.sticky-fold-btn:hover {
+  background: var(--bg-active);
+  color: var(--text-primary);
+}
+.sticky-fold-btn.is-folded {
+  color: var(--accent);
+}
+.sticky-h-tag {
+  font-family: var(--font-code);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-muted);
+  opacity: 0.8;
+  flex-shrink: 0;
+}
+.sticky-h-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.editor-body { flex: 1; display: flex; min-height: 0; min-width: 0; overflow: hidden; position: relative; }
 .cm-host { flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
 </style>

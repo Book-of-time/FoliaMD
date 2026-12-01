@@ -151,9 +151,14 @@ export async function buildStandaloneHtmlDocument(
   code { background: ${codeBg}; padding: 2px 6px; border-radius: 4px; font-family: Consolas, Menlo, monospace; font-size: 0.9em; }
   pre { background: ${codeBg}; padding: 14px 16px; border-radius: 8px; overflow-x: auto; }
   pre code { background: none; padding: 0; }
-  blockquote { border-left: 4px solid ${accent}; margin: 1em 0; padding: 6px 16px; opacity: 0.9; }
+  blockquote { border-left: 3px solid ${accent}; margin: 1em 0; padding: 8px 14px; background: color-mix(in srgb, ${accent} 7%, transparent); }
+  blockquote blockquote { margin: 8px 0 4px; padding: 7px 14px; border-left: 3px solid ${accent}; background: color-mix(in srgb, ${accent} 7%, transparent); }
+  details { border: 1px solid ${border}; border-radius: 8px; padding: 8px 14px; margin: 1em 0; background: ${codeBg}; }
+  summary { font-weight: 600; cursor: pointer; }
   table { border-collapse: collapse; width: 100%; margin: 1.2em 0; }
-  th, td { border: 1px solid ${border}; padding: 8px 12px; text-align: left; }
+  th, td { border: 1px solid ${border}; padding: 8px 12px; text-align: left; white-space: normal; word-break: break-word; overflow-wrap: break-word; vertical-align: top; }
+  th[align="center"], td[align="center"] { text-align: center; }
+  th[align="right"], td[align="right"] { text-align: right; }
   th { background: ${codeBg}; }
   img { max-width: 100%; height: auto; border-radius: 6px; }
   mark { background: #fef08a; padding: 0 3px; border-radius: 3px; }
@@ -163,6 +168,62 @@ export async function buildStandaloneHtmlDocument(
 </style>
 </head>
 <body><main>${bodyHtml}</main></body>
+</html>`;
+}
+
+export async function buildWordDocument(
+  title: string,
+  rawMarkdown: string,
+  notePath: string | null
+): Promise<string> {
+  const rawHtml = await renderMarkdownToHtmlFragment(rawMarkdown, notePath, true);
+  // Mirror inline text-align styles to HTML align="..." attributes so Word/WPS honor GFM column alignment
+  const bodyHtml = rawHtml.replace(
+    /<(th|td)\b([^>]*?)style="([^"]*text-align:\s*(left|center|right)[^"]*)"([^>]*)>/gi,
+    '<$1$2align="$4" style="$3"$5>'
+  );
+  const safeTitle = title.replace(/</g, "&lt;");
+  // UTF-8 BOM + Office Word XML namespaces so Microsoft Word, WPS Office, and LibreOffice
+  // open the .doc file cleanly in Print Layout with preserved tables, alignment, and images.
+  return `\uFEFF<html xmlns:o="urn:schemas-microsoft-com:office:office"
+xmlns:w="urn:schemas-microsoft-com:office:word"
+xmlns="http://www.w3.org/TR/REC-html40">
+<head>
+<meta charset="UTF-8" />
+<title>${safeTitle}</title>
+<!--[if gte mso 9]><xml>
+<w:WordDocument>
+  <w:View>Print</w:View>
+  <w:Zoom>100</w:Zoom>
+  <w:DoNotOptimizeForBrowser/>
+</w:WordDocument>
+</xml><![endif]-->
+<style>
+  @page { size: A4; margin: 2.2cm 2.0cm; }
+  body { font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif; font-size: 10.5pt; line-height: 1.7; color: #1e293b; }
+  h1 { font-size: 20pt; color: #1e3a5f; margin: 0 0 12pt; }
+  h2 { font-size: 15pt; color: #1e3a5f; margin: 16pt 0 8pt; }
+  h3 { font-size: 12.5pt; color: #1e3a5f; margin: 12pt 0 6pt; }
+  h4, h5, h6 { font-size: 11pt; color: #1e3a5f; margin: 10pt 0 4pt; }
+  p { margin: 6pt 0; }
+  a { color: #0284c7; text-decoration: underline; }
+  code { font-family: Consolas, Menlo, monospace; font-size: 9.5pt; background: #f1f5f9; padding: 1pt 3pt; }
+  pre { font-family: Consolas, Menlo, monospace; font-size: 9pt; background: #f8fafc; border: 1px solid #cbd5e1; padding: 8pt 10pt; white-space: pre-wrap; }
+  pre code { background: transparent; padding: 0; }
+  blockquote { border-left: 3pt solid #3b82f6; margin: 8pt 0; padding: 6pt 10pt; color: #475569; background: #f1f5f9; }
+  blockquote blockquote { margin: 6pt 0 2pt; padding: 5pt 10pt; border-left: 3pt solid #3b82f6; background: #e2e8f0; }
+  table { border-collapse: collapse; width: 100%; margin: 10pt 0; }
+  th, td { border: 1px solid #cbd5e1; padding: 5pt 8pt; text-align: left; white-space: normal; word-break: break-word; vertical-align: top; }
+  th[align="center"], td[align="center"] { text-align: center; }
+  th[align="right"], td[align="right"] { text-align: right; }
+  th { background: #f1f5f9; font-weight: bold; }
+  mark { background: #fef08a; }
+  img { max-width: 100%; height: auto; }
+  .folia-export-callout { border-left: 3pt solid #2563eb; background: #eff6ff; padding: 8pt 10pt; margin: 8pt 0; }
+  .folia-export-callout .callout-title { font-weight: bold; margin-bottom: 4pt; }
+</style>
+</head>
+<body>${bodyHtml}</body>
 </html>`;
 }
 

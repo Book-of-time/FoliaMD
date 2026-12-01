@@ -31,14 +31,21 @@ import {
   ClockArrowDown,
   ClockArrowUp,
   GripVertical,
+  ImageDown,
+  FolderTree,
+  Folder,
+  FolderOpen,
 } from "lucide-vue-next";
 import FileTreeNode from "./FileTreeNode.vue";
 import { ipc, parseIpcError, type FileNode, type LineEnding, type SearchMatch } from "@/core/ipc/client";
 import { rewriteLinksInMarkdown } from "@/core/markdown/wikilinks";
 import {
+  collectFolderJumpItems,
   getDefaultWorkspaceName,
   sortOrderLabel,
   useWorkspaceStore,
+  type FolderJumpItem,
+  type RemoteImageMode,
   type SortOrder,
   type WorkspaceEntry,
 } from "@/stores/workspace";
@@ -176,9 +183,248 @@ watch(
           break;
         }
       }
+      scheduleStickyTreeUpdate();
     });
   }
 );
+
+// ===== 1) Sticky Parent Folders (Sticky Tree Scroll) =====
+interface StickyTreeAncestor {
+  kind: "workspace" | "folder";
+  key: string;
+  wsId?: string;
+  path: string;
+  name: string;
+  depth: number;
+}
+
+const STICKY_ROW_H = 26;
+const MAX_STICKY_ROWS = 4;
+const stickyAncestors = ref<StickyTreeAncestor[]>([]);
+let stickyRaf: number | null = null;
+
+function computeStickyAncestors() {
+  const container = treeScrollRef.value;
+  if (!container || showRecentView.value || hasQuery.value) {
+    if (stickyAncestors.value.length > 0) stickyAncestors.value = [];
+    return;
+  }
+
+  const containerTop = container.getBoundingClientRect().top;
+  const result: StickyTreeAncestor[] = [];
+
+  const wsSections = container.querySelectorAll<HTMLElement>("[data-sticky-ws-id]");
+  for (const sec of wsSections) {
+    const secRect = sec.getBoundingClientRect();
+    // Skip workspaces completely above or below the top region
+    if (secRect.bottom <= containerTop + STICKY_ROW_H) continue;
+    if (secRect.top > containerTop) break;
+
+    const header = sec.querySelector<HTMLElement>(":scope > .workspace-header");
+    if (!header) continue;
+    const headerRect = header.getBoundingClientRect();
+    if (headerRect.top >= containerTop - 2) continue;
+
+    result.push({
+      kind: "workspace",
+      key: `ws::${sec.dataset.stickyWsId}`,
+      wsId: sec.dataset.stickyWsId,
+      path: sec.dataset.stickyWsPath || "",
+      name: sec.dataset.stickyWsName || "",
+      depth: 0,
+    });
+
+    // Only check currently expanded folders inside this workspace (O(expanded folders), never scans files!)
+    const folderWrappers = sec.querySelectorAll<HTMLElement>("[data-sticky-folder-path]");
+    for (const fw of folderWrappers) {
+      const fwRect = fw.getBoundingClientRect();
+      const offsetY = Math.min(result.length, MAX_STICKY_ROWS) * STICKY_ROW_H;
+      if (fwRect.bottom <= containerTop + offsetY + STICKY_ROW_H * 0.65) continue;
+      if (fwRect.top > containerTop + offsetY) continue;
+
+      const row = fw.querySelector<HTMLElement>(":scope > .tree-row");
+      if (!row) continue;
+      const rowRect = row.getBoundingClientRect();
+      if (rowRect.top < containerTop + offsetY - 2) {
+        const path = fw.dataset.stickyFolderPath || "";
+        result.push({
+          kind: "folder",
+          key: `dir::${path}`,
+          path,
+          name: fw.dataset.stickyFolderName || "",
+          depth: Number(fw.dataset.stickyFolderDepth ?? 0) + 1,
+        });
+      }
+    }
+    break;
+  }
+
+  const capped =
+    result.length > MAX_STICKY_ROWS
+      ? [result[0], ...result.slice(result.length - (MAX_STICKY_ROWS - 1))]
+      : result;
+
+  const prev = stickyAncestors.value;
+  if (
+    prev.length !== capped.length ||
+    prev.some((p, i) => p.key !== capped[i].key || p.name !== capped[i].name)
+  ) {
+    stickyAncestors.value = capped;
+  }
+}
+
+function scheduleStickyTreeUpdate() {
+  if (stickyRaf !== null) return;
+  stickyRaf = requestAnimationFrame(() => {
+    stickyRaf = null;
+    computeStickyAncestors();
+  });
+}
+
+function scrollTreeElementToTop(el: HTMLElement, topMargin = 6) {
+  const container = treeScrollRef.value;
+  if (!container) return;
+  const cRect = container.getBoundingClientRect();
+  const eRect = el.getBoundingClientRect();
+  const targetTop = Math.max(0, container.scrollTop + (eRect.top - cRect.top) - topMargin);
+  container.scrollTo({ top: targetTop, behavior: "smooth" });
+}
+
+function handleStickyAncestorClick(item: StickyTreeAncestor) {
+  if (item.kind === "workspace" && item.wsId) {
+    wsStore.toggleWorkspaceCollapsed(item.wsId);
+    void nextTick(() => {
+      computeStickyAncestors();
+      const container = treeScrollRef.value;
+      const sec = container?.querySelector<HTMLElement>(`[data-ws-header-id="${item.wsId}"]`);
+      if (sec) scrollTreeElementToTop(sec, 4);
+    });
+    return;
+  }
+
+  // Folder click: collapse this giant folder immediately and scroll it cleanly into view so sibling folders appear right below!
+  wsStore.toggleFolder(item.path);
+  wsStore.selectedPath = item.path;
+  const key = wsStore.normalizeKey(item.path);
+  void nextTick(() => {
+    computeStickyAncestors();
+    const container = treeScrollRef.value;
+    if (!container) return;
+    const rows = container.querySelectorAll<HTMLElement>("[data-node-path]");
+    for (const row of rows) {
+      if (row.dataset.nodePath === key) {
+        const margin = stickyAncestors.value.length * STICKY_ROW_H + 6;
+        scrollTreeElementToTop(row, margin);
+        break;
+      }
+    }
+  });
+}
+
+watch(
+  [() => wsStore.expandedFolders, () => wsStore.displayWorkspaces, showRecentView, () => wsStore.filterQuery],
+  () => {
+    void nextTick(() => scheduleStickyTreeUpdate());
+  }
+);
+
+// ===== 2) Folder-Only Quick-Jump Popover =====
+const folderJumpOpen = ref(false);
+const folderJumpQuery = ref("");
+const folderJumpActiveIdx = ref(0);
+const collapseOthersOnJump = ref(true);
+const folderJumpInputRef = ref<HTMLInputElement | null>(null);
+
+const allJumpFolders = computed<FolderJumpItem[]>(() =>
+  collectFolderJumpItems(wsStore.displayWorkspaces)
+);
+
+const filteredJumpFolders = computed<FolderJumpItem[]>(() => {
+  const q = folderJumpQuery.value.trim().toLowerCase();
+  if (!q) return allJumpFolders.value;
+  return allJumpFolders.value.filter(
+    (item) =>
+      item.name.toLowerCase().includes(q) ||
+      item.relPath.toLowerCase().includes(q) ||
+      item.workspaceName.toLowerCase().includes(q)
+  );
+});
+
+watch(filteredJumpFolders, (list) => {
+  if (folderJumpActiveIdx.value >= list.length) {
+    folderJumpActiveIdx.value = Math.max(0, list.length - 1);
+  }
+});
+
+function openFolderJump() {
+  if (wsStore.workspaces.length === 0) return;
+  folderJumpOpen.value = true;
+  folderJumpQuery.value = "";
+  folderJumpActiveIdx.value = 0;
+  void nextTick(() => {
+    folderJumpInputRef.value?.focus();
+  });
+}
+
+function toggleFolderJump() {
+  if (folderJumpOpen.value) {
+    closeFolderJump();
+  } else {
+    openFolderJump();
+  }
+}
+
+function closeFolderJump() {
+  folderJumpOpen.value = false;
+}
+
+function onFolderJumpKeydown(e: KeyboardEvent) {
+  const list = filteredJumpFolders.value;
+  if (e.key === "Escape") {
+    e.preventDefault();
+    closeFolderJump();
+  } else if (e.key === "ArrowDown") {
+    e.preventDefault();
+    if (list.length > 0) folderJumpActiveIdx.value = (folderJumpActiveIdx.value + 1) % list.length;
+  } else if (e.key === "ArrowUp") {
+    e.preventDefault();
+    if (list.length > 0) folderJumpActiveIdx.value = (folderJumpActiveIdx.value - 1 + list.length) % list.length;
+  } else if (e.key === "Enter") {
+    e.preventDefault();
+    const target = list[folderJumpActiveIdx.value];
+    if (target) handleSelectJumpFolder(target);
+  }
+}
+
+function handleSelectJumpFolder(item: FolderJumpItem) {
+  closeFolderJump();
+  showRecentView.value = false;
+  if (wsStore.filterQuery.trim()) {
+    wsStore.filterQuery = "";
+  }
+  wsStore.jumpToFolder(item.workspaceId, item.path, {
+    collapseOthers: collapseOthersOnJump.value,
+  });
+
+  const targetKey = wsStore.normalizeKey(item.path);
+  void nextTick(() => {
+    const container = treeScrollRef.value;
+    if (!container) return;
+    if (item.kind === "workspace") {
+      const header = container.querySelector<HTMLElement>(`[data-ws-header-id="${item.workspaceId}"]`);
+      if (header) scrollTreeElementToTop(header, 4);
+    } else {
+      const rows = container.querySelectorAll<HTMLElement>("[data-node-path]");
+      for (const row of rows) {
+        if (row.dataset.nodePath === targetKey) {
+          scrollTreeElementToTop(row, 8);
+          break;
+        }
+      }
+    }
+    setTimeout(() => scheduleStickyTreeUpdate(), 120);
+  });
+}
 
 // Unified filter + full-text search options (driven directly by wsStore.filterQuery)
 const searchCaseSensitive = ref(false);
@@ -292,7 +538,7 @@ function focusGlobalSearch() {
   }, 30);
 }
 
-defineExpose({ focusGlobalSearch });
+defineExpose({ focusGlobalSearch, openFolderJump });
 
 watch(
   () => wsStore.filterQuery,
@@ -491,6 +737,33 @@ function workspaceHeaderTooltip(ws: WorkspaceEntry): string {
   return `${aliasLine}${t("sidebar.wsActualPathPrefix", { path: ws.rootPath })}\n${t("sidebar.wsHeaderHint")}`;
 }
 
+const promptInputRef = ref<HTMLInputElement | null>(null);
+const promptBackdropDown = ref(false);
+const linkBackdropDown = ref(false);
+
+watch(
+  () => promptModal.open,
+  async (open) => {
+    if (!open) return;
+    await nextTick();
+    const el = promptInputRef.value;
+    if (!el) return;
+    el.focus();
+    const val = promptModal.value;
+    if (!val) return;
+    if (promptModal.mode === "rename" && !promptModal.isFolder) {
+      const lastDot = val.lastIndexOf(".");
+      if (lastDot > 0) {
+        el.setSelectionRange(0, lastDot);
+      } else {
+        el.select();
+      }
+    } else {
+      el.select();
+    }
+  }
+);
+
 function triggerRenameWorkspaceAlias() {
   const ws = ctxMenu.workspace;
   closeContextMenu();
@@ -517,6 +790,20 @@ async function handleCopyWorkspacePath() {
   } catch {
     tabsStore.showToast(t("sidebar.copyPathFailed"));
   }
+}
+
+function handleSetWorkspaceRemoteImgMode(mode: RemoteImageMode | null) {
+  const ws = ctxMenu.workspace;
+  closeContextMenu();
+  if (!ws) return;
+  wsStore.setWorkspaceRemoteImageMode(ws.id, mode);
+  const modeLabel =
+    mode === "auto"
+      ? t("sidebar.ctxRemoteImgAuto")
+      : mode === "manual"
+        ? t("sidebar.ctxRemoteImgManual")
+        : t("sidebar.ctxRemoteImgFollow");
+  tabsStore.showToast(t("sidebar.wsRemoteImgUpdated", { name: ws.name, mode: modeLabel }));
 }
 
 function triggerNewNote(explicitDir?: string, explicitWsId?: string) {
@@ -840,9 +1127,18 @@ async function handleDropMove(payload: { srcPath: string; destDir: string }) {
           <ChevronsUpDown v-else :size="15" />
         </button>
         <button
+          v-if="wsStore.workspaces.length > 0"
+          class="icon-btn"
+          :class="{ active: folderJumpOpen }"
+          @click.stop="toggleFolderJump"
+          :data-tip="t('sidebar.folderJumpTip')"
+        >
+          <FolderTree :size="15" />
+        </button>
+        <button
           class="icon-btn"
           :class="{ active: showRecentView }"
-          @click="showRecentView = !showRecentView"
+          @click="showRecentView = !showRecentView; folderJumpOpen = false"
           :data-tip="t('sidebar.recentTip')"
         >
           <Clock :size="15" />
@@ -863,6 +1159,72 @@ async function handleDropMove(payload: { srcPath: string; destDir: string }) {
           <PanelLeftClose :size="15" />
         </button>
       </div>
+    </div>
+
+    <!-- Folder-Only Quick-Jump Popover -->
+    <div v-if="folderJumpOpen" class="folder-jump-backdrop" @click="closeFolderJump" />
+    <div v-if="folderJumpOpen" class="folder-jump-popover" @click.stop>
+      <div class="fj-header">
+        <span class="fj-title">
+          <FolderTree :size="13" />
+          <span>{{ t("sidebar.folderJumpTitle") }}</span>
+          <span class="fj-total">{{ filteredJumpFolders.length }}</span>
+        </span>
+        <button class="icon-btn-xs" @click="closeFolderJump" :title="t('common.close')">
+          <X :size="13" />
+        </button>
+      </div>
+      <div class="fj-search-box">
+        <Search :size="12" class="fj-search-ico" />
+        <input
+          ref="folderJumpInputRef"
+          v-model="folderJumpQuery"
+          type="text"
+          class="fj-input"
+          :placeholder="t('sidebar.folderJumpPlaceholder')"
+          @keydown="onFolderJumpKeydown"
+        />
+        <button v-if="folderJumpQuery" class="icon-btn-xs" @click="folderJumpQuery = ''">
+          <X :size="11" />
+        </button>
+      </div>
+      <div class="fj-list">
+        <div v-if="filteredJumpFolders.length === 0" class="fj-empty">
+          {{ t("sidebar.folderJumpEmpty") }}
+        </div>
+        <div
+          v-for="(item, idx) in filteredJumpFolders"
+          :key="`${item.workspaceId}::${item.path}`"
+          class="fj-item"
+          :class="{
+            'is-workspace': item.kind === 'workspace',
+            'is-focused': idx === folderJumpActiveIdx,
+            'is-current': wsStore.selectedPath && wsStore.normalizeKey(wsStore.selectedPath) === wsStore.normalizeKey(item.path),
+          }"
+          :style="
+            folderJumpQuery.trim()
+              ? undefined
+              : { paddingLeft: `${Math.min(item.depth, 6) * 14 + 10}px` }
+          "
+          :title="item.path"
+          @mouseenter="folderJumpActiveIdx = idx"
+          @click="handleSelectJumpFolder(item)"
+        >
+          <FolderOpen v-if="item.kind === 'workspace'" :size="14" class="fj-ico is-ws" />
+          <Folder v-else :size="14" class="fj-ico" />
+          <div class="fj-name-wrap">
+            <span class="fj-name">{{ item.name }}</span>
+            <span v-if="folderJumpQuery.trim() && item.relPath" class="fj-subpath">
+              {{ item.workspaceName }} / {{ item.relPath }}
+            </span>
+          </div>
+          <span v-if="item.fileCount > 0" class="fj-count">{{ item.fileCount }}</span>
+        </div>
+      </div>
+      <label class="fj-footer">
+        <input v-model="collapseOthersOnJump" type="checkbox" />
+        <span>{{ t("sidebar.folderJumpCollapseOthers") }}</span>
+      </label>
     </div>
 
     <!-- Unified Filter + Full-Text Search Bar -->
@@ -940,29 +1302,52 @@ async function handleDropMove(payload: { srcPath: string; destDir: string }) {
     </div>
 
     <!-- MAIN FILE TREE + UNIFIED SEARCH RESULTS -->
-    <div v-else ref="treeScrollRef" class="tree-scroll">
-      <div v-if="wsStore.workspaces.length === 0" class="empty-ws">
-        <p>{{ t("sidebar.emptyWorkspaces") }}</p>
-        <button class="primary-btn" @click="wsStore.pickAndAddWorkspace()">
-          <Plus :size="15" /><span>{{ t("sidebar.openFolderBtn") }}</span>
-        </button>
+    <div v-else class="tree-scroll-container">
+      <!-- Sticky Parent Folders Bar (click any sticky folder to immediately collapse it & reveal siblings) -->
+      <div v-if="!hasQuery && stickyAncestors.length > 0" class="tree-sticky-bar">
+        <div
+          v-for="item in stickyAncestors"
+          :key="item.key"
+          class="tree-sticky-row"
+          :class="{ 'is-ws': item.kind === 'workspace' }"
+          :style="{ paddingLeft: `${Math.min(item.depth, 4) * 12 + 8}px` }"
+          :title="t('sidebar.stickyCollapseTip', { name: item.name })"
+          @click="handleStickyAncestorClick(item)"
+        >
+          <ChevronDown :size="13" class="sticky-chevron" />
+          <FolderOpen v-if="item.kind === 'folder'" :size="14" class="sticky-folder-ico" />
+          <span class="sticky-name">{{ item.name }}</span>
+          <span class="sticky-fold-pill">{{ t("sidebar.stickyCollapseBadge") }}</span>
+        </div>
       </div>
 
-      <template v-else>
-        <!-- Filtered File Tree Section -->
-        <div v-if="hasQuery" class="section-caption">
-          <span>{{ t("sidebar.matchedFiles", { count: matchedFileCount }) }}</span>
+      <div ref="treeScrollRef" class="tree-scroll" @scroll="scheduleStickyTreeUpdate">
+        <div v-if="wsStore.workspaces.length === 0" class="empty-ws">
+          <p>{{ t("sidebar.emptyWorkspaces") }}</p>
+          <button class="primary-btn" @click="wsStore.pickAndAddWorkspace()">
+            <Plus :size="15" /><span>{{ t("sidebar.openFolderBtn") }}</span>
+          </button>
         </div>
 
-        <div
-          v-for="(ws, wsIdx) in wsStore.displayWorkspaces"
-          :key="ws.id"
-          class="workspace-section"
-        >
-          <template v-if="!hasQuery || (ws.tree && ws.tree.children && ws.tree.children.length > 0)">
-            <div
-              class="workspace-header"
-              :data-ws-idx="wsIdx"
+        <template v-else>
+          <!-- Filtered File Tree Section -->
+          <div v-if="hasQuery" class="section-caption">
+            <span>{{ t("sidebar.matchedFiles", { count: matchedFileCount }) }}</span>
+          </div>
+
+          <div
+            v-for="(ws, wsIdx) in wsStore.displayWorkspaces"
+            :key="ws.id"
+            class="workspace-section"
+            :data-sticky-ws-id="!ws.collapsed ? ws.id : undefined"
+            :data-sticky-ws-name="!ws.collapsed ? ws.name : undefined"
+            :data-sticky-ws-path="!ws.collapsed ? ws.rootPath : undefined"
+          >
+            <template v-if="!hasQuery || (ws.tree && ws.tree.children && ws.tree.children.length > 0)">
+              <div
+                class="workspace-header"
+                :data-ws-idx="wsIdx"
+                :data-ws-header-id="ws.id"
               :class="{
                 'is-active-ws': activeWorkspaceId === ws.id,
                 'ws-dragging': wsDragFromIdx === wsIdx,
@@ -1079,6 +1464,7 @@ async function handleDropMove(payload: { srcPath: string; destDir: string }) {
           </div>
         </div>
       </template>
+      </div>
     </div>
 
     <!-- Bottom-left Obsidian-style Footer: Settings at far bottom-left + Add Folder -->
@@ -1124,6 +1510,35 @@ async function handleDropMove(payload: { srcPath: string; destDir: string }) {
             >
               <RefreshCw :size="14" /> {{ t("sidebar.ctxRefreshWs") }}
             </button>
+            <div class="ctx-sep" />
+            <div class="ctx-section-label">
+              <ImageDown :size="12" />
+              <span>{{ t("sidebar.ctxRemoteImgTitle") }}</span>
+            </div>
+            <button
+              class="ctx-item ctx-sort-item"
+              :class="{ 'is-checked': !ctxMenu.workspace.remoteImageMode }"
+              @click="handleSetWorkspaceRemoteImgMode(null)"
+            >
+              <span class="ctx-check"><Check v-if="!ctxMenu.workspace.remoteImageMode" :size="13" /></span>
+              <span>{{ t("sidebar.ctxRemoteImgFollow") }}</span>
+            </button>
+            <button
+              class="ctx-item ctx-sort-item"
+              :class="{ 'is-checked': ctxMenu.workspace.remoteImageMode === 'manual' }"
+              @click="handleSetWorkspaceRemoteImgMode('manual')"
+            >
+              <span class="ctx-check"><Check v-if="ctxMenu.workspace.remoteImageMode === 'manual'" :size="13" /></span>
+              <span>{{ t("sidebar.ctxRemoteImgManual") }}</span>
+            </button>
+            <button
+              class="ctx-item ctx-sort-item"
+              :class="{ 'is-checked': ctxMenu.workspace.remoteImageMode === 'auto' }"
+              @click="handleSetWorkspaceRemoteImgMode('auto')"
+            >
+              <span class="ctx-check"><Check v-if="ctxMenu.workspace.remoteImageMode === 'auto'" :size="13" /></span>
+              <span>{{ t("sidebar.ctxRemoteImgAuto") }}</span>
+            </button>
           </template>
           <div class="ctx-sep" />
           <template v-if="ctxIsFolder">
@@ -1167,11 +1582,24 @@ async function handleDropMove(payload: { srcPath: string; destDir: string }) {
         </div>
       </div>
 
-      <div v-if="promptModal.open" class="modal-backdrop" @click="promptModal.open = false">
-        <div class="prompt-dialog" @click.stop>
+      <div
+        v-if="promptModal.open"
+        class="modal-backdrop"
+        @mousedown="promptBackdropDown = $event.target === $event.currentTarget"
+        @mouseup="if (promptBackdropDown && $event.target === $event.currentTarget) promptModal.open = false; promptBackdropDown = false"
+      >
+        <div class="prompt-dialog">
           <h3>{{ promptModal.title }}</h3>
           <p v-if="promptModal.hint" class="prompt-hint">{{ promptModal.hint }}</p>
-          <input v-model="promptModal.value" :placeholder="promptModal.placeholder" autofocus @keydown.enter="submitPrompt" @keydown.esc="promptModal.open = false" class="prompt-input" />
+          <input
+            ref="promptInputRef"
+            v-model="promptModal.value"
+            :placeholder="promptModal.placeholder"
+            autofocus
+            @keydown.enter="submitPrompt"
+            @keydown.esc="promptModal.open = false"
+            class="prompt-input"
+          />
           <div class="prompt-actions">
             <button class="btn-ghost" @click="promptModal.open = false">{{ t("common.cancel") }}</button>
             <button class="primary-btn" @click="submitPrompt">{{ t("common.confirm") }}</button>
@@ -1179,8 +1607,13 @@ async function handleDropMove(payload: { srcPath: string; destDir: string }) {
         </div>
       </div>
 
-      <div v-if="linkUpdateModal.open" class="modal-backdrop" @click="!linkUpdateModal.applying && (linkUpdateModal.open = false)">
-        <div class="prompt-dialog link-update-dialog" @click.stop>
+      <div
+        v-if="linkUpdateModal.open"
+        class="modal-backdrop"
+        @mousedown="linkBackdropDown = $event.target === $event.currentTarget"
+        @mouseup="if (linkBackdropDown && $event.target === $event.currentTarget && !linkUpdateModal.applying) linkUpdateModal.open = false; linkBackdropDown = false"
+      >
+        <div class="prompt-dialog link-update-dialog">
           <h3>{{ t("sidebar.linkUpdateTitle") }}</h3>
           <p class="link-update-desc">
             {{
@@ -1220,6 +1653,7 @@ async function handleDropMove(payload: { srcPath: string; destDir: string }) {
   color: var(--sidebar-text);
   overflow: hidden;
   user-select: none;
+  position: relative;
 }
 
 .sidebar-top-bar {
@@ -1368,8 +1802,238 @@ async function handleDropMove(payload: { srcPath: string; destDir: string }) {
   }
 }
 
+.tree-scroll-container {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+.tree-sticky-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 10;
+  background: var(--bg-sidebar);
+  border-bottom: 1px solid var(--sidebar-border);
+  box-shadow: 0 4px 10px -4px rgba(0, 0, 0, 0.22);
+  padding: 2px 0;
+}
+.tree-sticky-row {
+  height: 26px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding-right: 8px;
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--sidebar-text);
+  transition: background 0.12s ease;
+}
+.tree-sticky-row.is-ws {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--sidebar-text-muted);
+}
+.tree-sticky-row:hover {
+  background: var(--sidebar-hover);
+  color: var(--sidebar-text);
+}
+.sticky-chevron {
+  color: var(--sidebar-text-muted);
+  flex-shrink: 0;
+}
+.sticky-folder-ico {
+  color: var(--accent);
+  flex-shrink: 0;
+  opacity: 0.9;
+}
+.sticky-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sticky-fold-pill {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--sidebar-active);
+  color: var(--sidebar-text-muted);
+  opacity: 0;
+  transition: opacity 0.12s ease, color 0.12s ease;
+}
+.tree-sticky-row:hover .sticky-fold-pill {
+  opacity: 1;
+  color: var(--accent);
+}
+
+/* Folder-Only Quick-Jump Popover */
+.folder-jump-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+}
+.folder-jump-popover {
+  position: absolute;
+  top: 42px;
+  left: 6px;
+  right: 6px;
+  z-index: 45;
+  background: var(--bg-base);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  color: var(--text-primary);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.fj-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px 6px;
+  border-bottom: 1px solid var(--border-color);
+}
+.fj-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.fj-total {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  color: var(--text-muted);
+}
+.fj-search-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 7px 8px 6px;
+  padding: 0 8px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+}
+.fj-search-box:focus-within {
+  border-color: var(--accent);
+}
+.fj-search-ico {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+.fj-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+.fj-list {
+  max-height: min(360px, 56vh);
+  overflow-y: auto;
+  padding: 2px 4px 6px;
+}
+.fj-empty {
+  padding: 18px 10px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.fj-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 3px 8px 3px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  transition: background 0.1s ease;
+}
+.fj-item.is-workspace {
+  font-weight: 600;
+  margin-top: 2px;
+}
+.fj-item.is-focused,
+.fj-item:hover {
+  background: var(--bg-hover);
+}
+.fj-item.is-current {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.fj-ico {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+.fj-ico.is-ws,
+.fj-item.is-current .fj-ico {
+  color: var(--accent);
+}
+.fj-name-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.fj-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fj-subpath {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fj-count {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-pill);
+  padding: 0 6px;
+  line-height: 1.5;
+}
+.fj-footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-top: 1px solid var(--border-color);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  background: var(--bg-surface);
+}
+.fj-footer input {
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
 .tree-scroll {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding-bottom: 12px;
 }

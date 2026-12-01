@@ -49,6 +49,8 @@ function onKeyDown(e: KeyboardEvent) {
   }
 }
 
+const qoBackdropDown = ref(false);
+
 function selectItem(path: string, workspaceId: string) {
   void tabsStore.openFile(path, { workspaceId });
   emit("close");
@@ -57,8 +59,13 @@ function selectItem(path: string, workspaceId: string) {
 
 <template>
   <Teleport to="body">
-    <div v-if="open" class="qo-backdrop" @click="emit('close')">
-      <div class="qo-modal" @click.stop @keydown="onKeyDown">
+    <div
+      v-if="open"
+      class="qo-backdrop"
+      @mousedown="qoBackdropDown = $event.target === $event.currentTarget"
+      @mouseup="if (qoBackdropDown && $event.target === $event.currentTarget) emit('close'); qoBackdropDown = false"
+    >
+      <div class="qo-modal" @keydown="onKeyDown">
         <div class="qo-input-row">
           <Search :size="16" class="qo-icon" />
           <input ref="inputRef" v-model="query" :placeholder="t('quickOpen.placeholder')" class="qo-input" />

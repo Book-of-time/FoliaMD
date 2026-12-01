@@ -28,8 +28,10 @@ export interface AppSettings extends ThemeSettings {
   historyEnabled: boolean;
   historyIntervalMinutes: number;
   historyMaxSnapshots: number;
-  imageSaveStrategy: "noteSubfolder" | "sameDir" | "workspaceSubfolder";
+  imageSaveStrategy: "noteSubfolder" | "sameDir" | "workspaceSubfolder" | "customPath";
   imageSubfolderName: string;
+  imageCustomAbsPath: string;
+  remoteImageDownloadMode: "manual" | "auto";
   linkInsertFormat: "markdown" | "wikilink";
   mouseGesturesEnabled: boolean;
   customShortcuts: Record<string, string>;
@@ -84,6 +86,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   historyMaxSnapshots: 50,
   imageSaveStrategy: "noteSubfolder",
   imageSubfolderName: "images",
+  imageCustomAbsPath: "",
+  remoteImageDownloadMode: "manual",
   linkInsertFormat: "markdown",
   mouseGesturesEnabled: true,
   customShortcuts: {},

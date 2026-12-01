@@ -15,18 +15,25 @@ export const DEFAULT_SHORTCUTS: ShortcutBinding[] = [
   { id: "save", label: "保存当前文件", combo: "Mod+S" },
   { id: "newNote", label: "新建笔记", combo: "Mod+N" },
   { id: "closeTab", label: "关闭当前标签页", combo: "Mod+W" },
+  { id: "find", label: "在当前文档中查找", combo: "Mod+F" },
+  { id: "replace", label: "在当前文档中替换", combo: "Mod+H" },
   { id: "quickOpen", label: "快速打开文件", combo: "Mod+P" },
+  { id: "openFolderJump", label: "打开目录速跳", combo: "Mod+Shift+J" },
   { id: "globalSearch", label: "聚焦文件过滤 / 全库搜索", combo: "Mod+Shift+F" },
   { id: "toggleMode", label: "切换源码 / 实时预览", combo: "Mod+Shift+L" },
   { id: "toggleSidebar", label: "显示 / 隐藏左侧文件栏", combo: "Mod+Shift+B" },
   { id: "toggleOutline", label: "显示 / 隐藏目录大纲", combo: "Mod+Shift+O" },
   { id: "toggleMinimap", label: "显示 / 隐藏右侧缩略图", combo: "Mod+Shift+M" },
   { id: "toggleAttachments", label: "显示 / 隐藏底部附件栏", combo: "Mod+Shift+A" },
+  { id: "openHistory", label: "打开版本历史", combo: "Mod+Alt+H" },
+  { id: "downloadRemoteImages", label: "下载文档外部网络图片", combo: "" },
+  { id: "toggleTheme", label: "切换浅色 / 深色模式", combo: "" },
   { id: "splitRight", label: "左右分屏", combo: "Mod+\\" },
   { id: "splitDown", label: "上下分屏", combo: "Mod+Shift+\\" },
   { id: "openSettings", label: "打开设置", combo: "Mod+," },
   { id: "exportHtml", label: "导出为 HTML", combo: "Mod+Shift+E" },
   { id: "exportPdf", label: "打印 / 导出为 PDF", combo: "Mod+Shift+P" },
+  { id: "exportWord", label: "导出为 Word (.doc)", combo: "" },
 ];
 
 export function getEffectiveShortcuts(customMap?: Record<string, string>): ShortcutBinding[] {
@@ -93,4 +100,48 @@ export function matchesCombo(e: KeyboardEvent, combo: string): boolean {
   if (mainKey === "\\" && (pressed === "\\" || pressed === "|")) return true;
   if (mainKey === "," && (pressed === "," || pressed === "<")) return true;
   return pressed === mainKey;
+}
+
+/**
+ * Returns true if a keyboard event would trigger an unwanted WebView2 / Chromium
+ * native browser UI action (such as Edge's built-in Find bar on Ctrl+G / F3,
+ * Caret Browsing popup on F7, View Source on Ctrl+U, Downloads on Ctrl+J,
+ * Open File on Ctrl+O, History navigation on Alt+Left/Right, or page reload on F5/Ctrl+R).
+ */
+export function shouldBlockNativeBrowserShortcut(
+  e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey">,
+  isDesktopApp: boolean
+): boolean {
+  const key = e.key;
+  const keyLower = key.toLowerCase();
+  const hasMod = e.ctrlKey || e.metaKey;
+
+  // Function keys that trigger browser-native dialogs or page reloads
+  if (!hasMod && !e.altKey) {
+    if (key === "F3" || key === "F7") return true;
+    if (isDesktopApp && key === "F5") return true;
+  }
+
+  // Alt+Left / Alt+Right browser history navigation
+  if (e.altKey && !hasMod && !e.shiftKey && (key === "ArrowLeft" || key === "ArrowRight")) {
+    return true;
+  }
+
+  // Ctrl/Cmd + <key> browser-only shortcuts (never blocks C/V/X/A/Z/Y/B/I/D/K)
+  if (hasMod && !e.altKey) {
+    if (!e.shiftKey) {
+      if (["f", "g", "h", "j", "l", "o", "p", "s", "t", "u"].includes(keyLower)) {
+        return true;
+      }
+      if (isDesktopApp && keyLower === "r") {
+        return true;
+      }
+    } else {
+      // Ctrl+Shift+G (Find prev), Ctrl+Shift+T (Reopen browser tab), Ctrl+Shift+R (Hard reload)
+      if (["g", "t"].includes(keyLower)) return true;
+      if (isDesktopApp && keyLower === "r") return true;
+    }
+  }
+
+  return false;
 }

@@ -2,6 +2,7 @@ import { acceptHMRUpdate, defineStore } from "pinia";
 import { computed, reactive, ref } from "vue";
 import {
   ipc,
+  isTauriRuntime,
   parseIpcError,
   type ConflictPayload,
   type ExternalFileEvent,
@@ -10,6 +11,8 @@ import {
   type RecoveryDraft,
 } from "@/core/ipc/client";
 import { destroyTerminalInstance } from "@/core/terminal/terminalRegistry";
+import { listUniqueRemoteImageUrls, replaceRemoteImageUrls } from "@/core/markdown/remoteImages";
+import { t } from "@/core/i18n";
 import { useSettingsStore } from "./settings";
 import { useWorkspaceStore } from "./workspace";
 
@@ -33,6 +36,8 @@ export interface OpenTab {
   pinned: boolean;
   dirty: boolean;
   saving: boolean;
+  readOnly?: boolean;
+  isVirtual?: boolean;
   externalConflict: null | {
     kind: "modified" | "deleted";
     diskContent?: string;
@@ -135,6 +140,8 @@ export const useTabsStore = defineStore("tabs", () => {
 
   const historyModalTabId = ref<string | null>(null);
   const baselineCapturedPaths = new Set<string>();
+  const downloadingImagesTabIds = ref<Set<string>>(new Set());
+  const failedRemoteUrlsByTab = new Map<string, Set<string>>();
 
   const autoSaveTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const recoveryTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -309,8 +316,10 @@ export const useTabsStore = defineStore("tabs", () => {
       pinned?: boolean;
       editMode?: "live" | "source";
       silent?: boolean;
+      activate?: boolean;
     }
   ): Promise<OpenTab | null> {
+    const shouldActivate = options?.activate !== false;
     const pane = resolveTargetPaneForDocument(options?.paneId);
     const wsStore = useWorkspaceStore();
     const settings = useSettingsStore();
@@ -319,14 +328,16 @@ export const useTabsStore = defineStore("tabs", () => {
       (t) => t.kind !== "terminal" && normPath(t.path) === normPath(path)
     );
     if (existing) {
-      pane.activeTabId = existing.id;
-      activePaneId.value = pane.id;
-      lastDocumentPaneId.value = pane.id;
+      if (shouldActivate) {
+        pane.activeTabId = existing.id;
+        activePaneId.value = pane.id;
+        lastDocumentPaneId.value = pane.id;
+        wsStore.revealFileInTree(existing.path);
+      }
       if (options?.line) {
         existing.jumpToLine = options.line;
         existing.jumpNonce++;
       }
-      wsStore.revealFileInTree(existing.path);
       return existing;
     }
 
@@ -405,11 +416,13 @@ export const useTabsStore = defineStore("tabs", () => {
       pane.tabs.push(tab);
     }
 
-    pane.activeTabId = tab.id;
-    activePaneId.value = pane.id;
-    lastDocumentPaneId.value = pane.id;
-    pushRecentFile(path, workspaceId);
-    wsStore.revealFileInTree(path);
+    if (shouldActivate) {
+      pane.activeTabId = tab.id;
+      activePaneId.value = pane.id;
+      lastDocumentPaneId.value = pane.id;
+      pushRecentFile(path, workspaceId);
+      wsStore.revealFileInTree(path);
+    }
     return tab;
   }
 
@@ -439,8 +452,8 @@ export const useTabsStore = defineStore("tabs", () => {
     if (!targetPane) {
       if (panes.value.length < 3) {
         const newId = createPaneId();
-        targetPane = { id: newId, tabs: [], activeTabId: null };
-        panes.value.push(targetPane);
+        panes.value.push({ id: newId, tabs: [], activeTabId: null });
+        targetPane = panes.value[panes.value.length - 1];
         splitDirection.value = "vertical";
       } else {
         targetPane = panes.value[panes.value.length - 1];
@@ -478,9 +491,63 @@ export const useTabsStore = defineStore("tabs", () => {
     return tab;
   }
 
+  function openVirtualMarkdown(virtualPath: string, title: string, content: string): OpenTab {
+    // Reuse an already-open virtual tab anywhere across panes and refresh its localized content
+    for (const pane of panes.value) {
+      const existing = pane.tabs.find(
+        (t) => t.isVirtual && normPath(t.path) === normPath(virtualPath)
+      );
+      if (existing) {
+        existing.name = title;
+        existing.content = content;
+        existing.savedContent = content;
+        existing.dirty = false;
+        existing.editMode = "live";
+        pane.activeTabId = existing.id;
+        activePaneId.value = pane.id;
+        lastDocumentPaneId.value = pane.id;
+        return existing;
+      }
+    }
+
+    const pane = resolveTargetPaneForDocument();
+    const tab: OpenTab = {
+      id: `${pane.id}::${virtualPath}`,
+      paneId: pane.id,
+      path: virtualPath,
+      workspaceId: "",
+      name: title,
+      kind: "markdown",
+      content,
+      savedContent: content,
+      encoding: "UTF-8",
+      hasBom: false,
+      lineEnding: "LF",
+      hash: "",
+      mtimeMs: Date.now(),
+      sizeBytes: content.length,
+      isLarge: false,
+      editMode: "live",
+      pinned: false,
+      dirty: false,
+      saving: false,
+      readOnly: true,
+      isVirtual: true,
+      externalConflict: null,
+      jumpToLine: null,
+      jumpNonce: 0,
+    };
+
+    pane.tabs.push(tab);
+    pane.activeTabId = tab.id;
+    activePaneId.value = pane.id;
+    lastDocumentPaneId.value = pane.id;
+    return tab;
+  }
+
   function updateTabContent(tabId: string, newContent: string) {
     const tab = findTabById(tabId);
-    if (!tab || tab.content === newContent) return;
+    if (!tab || tab.readOnly || tab.isVirtual || tab.content === newContent) return;
 
     tab.content = newContent;
     tab.dirty = tab.content !== tab.savedContent;
@@ -538,9 +605,14 @@ export const useTabsStore = defineStore("tabs", () => {
     );
   }
 
-  async function saveTab(tabId: string, force = false, manual = false): Promise<boolean> {
+  async function saveTab(
+    tabId: string,
+    force = false,
+    manual = false,
+    skipRemoteImgAuto = false
+  ): Promise<boolean> {
     const tab = findTabById(tabId);
-    if (!tab || (tab.kind !== "markdown" && tab.kind !== "html" && tab.kind !== "other")) return false;
+    if (!tab || tab.isVirtual || tab.readOnly || (tab.kind !== "markdown" && tab.kind !== "html" && tab.kind !== "other")) return false;
     if (tab.saving) return false;
 
     const timer = autoSaveTimers.get(tab.id);
@@ -607,6 +679,21 @@ export const useTabsStore = defineStore("tabs", () => {
             force: manual,
           })
           .catch(() => {});
+      }
+
+      if (!skipRemoteImgAuto && tab.kind === "markdown" && !tab.isVirtual && !tab.readOnly) {
+        const wsStore = useWorkspaceStore();
+        const effectiveMode = wsStore.getEffectiveRemoteImageMode(
+          tab.workspaceId,
+          settings.state.remoteImageDownloadMode
+        );
+        if (effectiveMode === "auto" && listUniqueRemoteImageUrls(tab.content).length > 0) {
+          void localizeRemoteImagesInTab(tab.id, {
+            forceRetry: false,
+            saveAfter: true,
+            silentIfNone: true,
+          });
+        }
       }
 
       return true;
@@ -755,6 +842,8 @@ export const useTabsStore = defineStore("tabs", () => {
   }
 
   function openHistoryModal(tabId: string) {
+    const tab = findTabById(tabId);
+    if (!tab || tab.isVirtual) return;
     historyModalTabId.value = tabId;
   }
 
@@ -782,6 +871,119 @@ export const useTabsStore = defineStore("tabs", () => {
     updateTabContent(tab.id, targetContent);
     await saveTab(tab.id, false, false);
     showToast(`已恢复到 ${timeLabel} 的版本（恢复前内容已自动备份）`, 3500);
+  }
+
+  async function localizeRemoteImagesInTab(
+    tabId: string,
+    opts?: { forceRetry?: boolean; saveAfter?: boolean; silentIfNone?: boolean }
+  ): Promise<{ downloaded: number; failed: number }> {
+    const tab = findTabById(tabId);
+    if (!tab || tab.kind !== "markdown" || tab.isVirtual || tab.readOnly || !isTauriRuntime()) {
+      return { downloaded: 0, failed: 0 };
+    }
+    if (downloadingImagesTabIds.value.has(tab.id)) {
+      return { downloaded: 0, failed: 0 };
+    }
+
+    const allUrls = listUniqueRemoteImageUrls(tab.content);
+    if (allUrls.length === 0) {
+      if (!opts?.silentIfNone) {
+        showToast(t("editor.remoteImgNone"));
+      }
+      return { downloaded: 0, failed: 0 };
+    }
+
+    if (opts?.forceRetry) {
+      failedRemoteUrlsByTab.delete(tab.id);
+    }
+    let failedSet = failedRemoteUrlsByTab.get(tab.id);
+    if (!failedSet) {
+      failedSet = new Set<string>();
+      failedRemoteUrlsByTab.set(tab.id, failedSet);
+    }
+
+    const targetUrls = opts?.forceRetry
+      ? allUrls
+      : allUrls.filter((u) => !failedSet!.has(u));
+
+    if (targetUrls.length === 0) {
+      return { downloaded: 0, failed: 0 };
+    }
+
+    const nextBusy = new Set(downloadingImagesTabIds.value);
+    nextBusy.add(tab.id);
+    downloadingImagesTabIds.value = nextBusy;
+
+    showToast(t("editor.remoteImgProgress", { count: targetUrls.length }), 4000);
+
+    const wsStore = useWorkspaceStore();
+    const settings = useSettingsStore();
+    const ws = wsStore.findWorkspaceForPath(tab.path);
+    const wsRoot = ws?.rootPath ?? tab.path.replace(/[\\/][^\\/]+$/, "");
+
+    const urlToLocal = new Map<string, string>();
+    let failedCount = 0;
+
+    try {
+      const concurrency = Math.min(3, targetUrls.length);
+      let cursor = 0;
+
+      const worker = async () => {
+        while (cursor < targetUrls.length) {
+          const url = targetUrls[cursor++];
+          try {
+            const saved = await ipc.downloadRemoteImage({
+              url,
+              notePath: tab.path,
+              workspaceRoot: wsRoot,
+              strategy: settings.state.imageSaveStrategy,
+              customDir: settings.state.imageSubfolderName,
+              customAbsPath: settings.state.imageCustomAbsPath || null,
+            });
+            urlToLocal.set(url, saved.relativePath);
+            failedSet!.delete(url);
+          } catch (err) {
+            console.warn("[Folia] remote image download failed:", url, err);
+            failedCount++;
+            failedSet!.add(url);
+          }
+        }
+      };
+
+      await Promise.all(Array.from({ length: concurrency }, () => worker()));
+
+      if (urlToLocal.size > 0) {
+        const latestTab = findTabById(tabId);
+        if (latestTab) {
+          const { content: nextContent, replacedCount } = replaceRemoteImageUrls(
+            latestTab.content,
+            urlToLocal
+          );
+          if (replacedCount > 0 && nextContent !== latestTab.content) {
+            updateTabContent(latestTab.id, nextContent);
+            if (opts?.saveAfter) {
+              await saveTab(latestTab.id, false, false, true);
+            }
+          }
+        }
+        if (ws) void wsStore.refreshWorkspace(ws.id);
+      }
+
+      const done = urlToLocal.size;
+      if (done > 0 && failedCount === 0) {
+        showToast(t("editor.remoteImgDone", { done }), 3000);
+      } else if (done > 0 && failedCount > 0) {
+        showToast(t("editor.remoteImgPartial", { done, failed: failedCount }), 4000);
+      } else if (failedCount > 0 && !opts?.silentIfNone) {
+        showToast(t("editor.remoteImgAllFailed", { failed: failedCount }), 4000);
+      }
+
+      return { downloaded: done, failed: failedCount };
+    } finally {
+      const cleaned = new Set(downloadingImagesTabIds.value);
+      cleaned.delete(tab.id);
+      downloadingImagesTabIds.value = cleaned;
+    }
   }
 
   function closeDiff() {
@@ -1202,20 +1404,26 @@ export const useTabsStore = defineStore("tabs", () => {
 
     for (let i = 0; i < nonEmptyDefs.length; i++) {
       const def = nonEmptyDefs[i];
-      const pane = freshPanes[i];
+      const paneId = freshPanes[i].id;
       for (const entry of def.tabs) {
         if (!entry?.path) continue;
         await openFile(entry.path, {
-          paneId: pane.id,
+          paneId,
           workspaceId: entry.workspaceId,
           pinned: Boolean(entry.pinned),
           editMode: entry.editMode,
           silent: true,
+          activate: false,
         });
       }
-      if (def.activePath) {
-        const match = pane.tabs.find((t) => normPath(t.path) === normPath(def.activePath!));
-        if (match) pane.activeTabId = match.id;
+      // Always mutate through the reactive proxy in `panes.value`, NEVER the raw `freshPanes[i]` object,
+      // otherwise Vue's computed `activeTab` in EditorPaneView misses the activeTabId update!
+      const reactivePane = panes.value.find((p) => p.id === paneId);
+      if (reactivePane && reactivePane.tabs.length > 0) {
+        const match = def.activePath
+          ? reactivePane.tabs.find((t) => normPath(t.path) === normPath(def.activePath!))
+          : null;
+        reactivePane.activeTabId = (match ?? reactivePane.tabs[reactivePane.tabs.length - 1]).id;
       }
     }
 
@@ -1225,6 +1433,7 @@ export const useTabsStore = defineStore("tabs", () => {
       panes.value = [{ id: "pane-1", tabs: [], activeTabId: null }];
       splitDirection.value = "none";
       activePaneId.value = "pane-1";
+      lastDocumentPaneId.value = "pane-1";
       return;
     }
 
@@ -1233,8 +1442,9 @@ export const useTabsStore = defineStore("tabs", () => {
       splitDirection.value = "none";
     }
     const targetIdx = Math.max(0, Math.min(layout.activePaneIndex ?? 0, surviving.length - 1));
-    const targetPane = surviving[targetIdx];
+    const targetPane = panes.value[targetIdx];
     activePaneId.value = targetPane.id;
+    lastDocumentPaneId.value = targetPane.id;
 
     const targetTab = targetPane.tabs.find((t) => t.id === targetPane.activeTabId);
     if (targetTab) {
@@ -1262,9 +1472,11 @@ export const useTabsStore = defineStore("tabs", () => {
     toastMessage,
     diffState,
     historyModalTabId,
+    downloadingImagesTabIds,
     openHistoryModal,
     closeHistoryModal,
     restoreTabFromHistory,
+    localizeRemoteImagesInTab,
     showToast,
     getDisplayTabTitle,
     clearSplitSelection,
@@ -1272,6 +1484,7 @@ export const useTabsStore = defineStore("tabs", () => {
     mergeSelectedTabsToColumns,
     resolveTargetPaneForDocument,
     openFile,
+    openVirtualMarkdown,
     restoreLayout,
     openTerminalForWorkspace,
     updateTabContent,

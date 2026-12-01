@@ -167,7 +167,12 @@ function handleDrop(event: DragEvent) {
 </script>
 
 <template>
-  <div class="tree-item-wrapper">
+  <div
+    class="tree-item-wrapper"
+    :data-sticky-folder-path="isFolder && isExpanded ? node.path : undefined"
+    :data-sticky-folder-name="isFolder && isExpanded ? node.name : undefined"
+    :data-sticky-folder-depth="isFolder && isExpanded ? depth : undefined"
+  >
     <div
       class="tree-row"
       :class="{

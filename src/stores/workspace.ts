@@ -5,6 +5,11 @@ import { t } from "@/core/i18n";
 import { useSettingsStore } from "./settings";
 
 export type SortOrder = "name-asc" | "name-desc" | "mtime-desc" | "mtime-asc" | "manual";
+export type RemoteImageMode = "manual" | "auto";
+
+export function isValidRemoteImageMode(v: unknown): v is RemoteImageMode {
+  return v === "manual" || v === "auto";
+}
 
 export const VALID_SORT_ORDERS: readonly SortOrder[] = [
   "name-asc",
@@ -54,6 +59,7 @@ export interface WorkspaceEntry {
   rootPath: string;
   collapsed: boolean;
   sortOrder?: SortOrder;
+  remoteImageMode?: RemoteImageMode;
   tree: FileNode | null;
 }
 
@@ -169,6 +175,80 @@ function findFolderNode(node: FileNode | null, targetKey: string): FileNode | nu
   return null;
 }
 
+export interface FolderJumpItem {
+  kind: "workspace" | "folder";
+  workspaceId: string;
+  workspaceName: string;
+  path: string;
+  name: string;
+  relPath: string;
+  depth: number;
+  fileCount: number;
+  subfolderCount: number;
+}
+
+/**
+ * Collect only workspaces and folders (skipping all files) for instant folder quick-jumping.
+ */
+export function collectFolderJumpItems(workspacesList: WorkspaceEntry[]): FolderJumpItem[] {
+  const out: FolderJumpItem[] = [];
+
+  const walk = (
+    ws: WorkspaceEntry,
+    children: FileNode[] | undefined,
+    parentRel: string,
+    depth: number
+  ) => {
+    if (!children) return;
+    for (const child of children) {
+      if (child.kind !== "folder") continue;
+      const kids = child.children ?? [];
+      let fileCount = 0;
+      let subfolderCount = 0;
+      for (const k of kids) {
+        if (k.kind === "folder") subfolderCount++;
+        else fileCount++;
+      }
+      const relPath = parentRel ? `${parentRel}/${child.name}` : child.name;
+      out.push({
+        kind: "folder",
+        workspaceId: ws.id,
+        workspaceName: ws.name,
+        path: child.path,
+        name: child.name,
+        relPath,
+        depth,
+        fileCount,
+        subfolderCount,
+      });
+      walk(ws, child.children, relPath, depth + 1);
+    }
+  };
+
+  for (const ws of workspacesList) {
+    const rootKids = ws.tree?.children ?? [];
+    let fileCount = 0;
+    let subfolderCount = 0;
+    for (const k of rootKids) {
+      if (k.kind === "folder") subfolderCount++;
+      else fileCount++;
+    }
+    out.push({
+      kind: "workspace",
+      workspaceId: ws.id,
+      workspaceName: ws.name,
+      path: ws.rootPath,
+      name: ws.name,
+      relPath: "",
+      depth: 0,
+      fileCount,
+      subfolderCount,
+    });
+    walk(ws, ws.tree?.children, "", 1);
+  }
+  return out;
+}
+
 export const useWorkspaceStore = defineStore("workspace", () => {
   const workspaces = ref<WorkspaceEntry[]>([]);
   const expandedFolders = ref<Set<string>>(new Set());
@@ -243,6 +323,25 @@ export const useWorkspaceStore = defineStore("workspace", () => {
   function getWorkspaceEffectiveSort(wsId: string): SortOrder {
     const ws = workspaces.value.find((w) => w.id === wsId);
     return ws?.sortOrder ?? sortOrder.value;
+  }
+
+  function getEffectiveRemoteImageMode(
+    wsId: string | undefined,
+    globalDefault: RemoteImageMode
+  ): RemoteImageMode {
+    if (!wsId) return globalDefault;
+    const ws = workspaces.value.find((w) => w.id === wsId);
+    return ws?.remoteImageMode ?? globalDefault;
+  }
+
+  function setWorkspaceRemoteImageMode(wsId: string, mode: RemoteImageMode | null) {
+    const ws = workspaces.value.find((w) => w.id === wsId);
+    if (!ws) return;
+    if (mode === null) {
+      delete ws.remoteImageMode;
+    } else {
+      ws.remoteImageMode = mode;
+    }
   }
 
   function getFolderExplicitSort(folderPath: string): SortOrder | undefined {
@@ -617,6 +716,43 @@ export const useWorkspaceStore = defineStore("workspace", () => {
     revealNonce.value++;
   }
 
+  /**
+   * Jump directly to a workspace root or subfolder in the sidebar tree,
+   * optionally collapsing all other expanded folders so huge folders stay out of the way.
+   */
+  function jumpToFolder(
+    workspaceId: string,
+    folderPath: string,
+    options?: { collapseOthers?: boolean }
+  ) {
+    const ws = workspaces.value.find((w) => w.id === workspaceId) ?? findWorkspaceForPath(folderPath);
+    if (!ws) return;
+
+    const collapseOthers = options?.collapseOthers ?? false;
+    const next = collapseOthers ? new Set<string>() : new Set(expandedFolders.value);
+    ws.collapsed = false;
+
+    const rootKey = normalizeKey(ws.rootPath);
+    const targetKey = normalizeKey(folderPath);
+    if (targetKey !== rootKey) {
+      const normTarget = folderPath.replace(/\\/g, "/").replace(/\/+$/, "");
+      const parts = normTarget.split("/");
+      let cur = "";
+      for (let i = 0; i < parts.length; i++) {
+        if (i === 0) cur = parts[0] === "" ? "/" : parts[0];
+        else cur = cur === "/" ? `/${parts[i]}` : `${cur}/${parts[i]}`;
+        const curKey = normalizeKey(cur);
+        if (curKey.length >= rootKey.length && curKey !== rootKey) {
+          next.add(curKey);
+        }
+      }
+      next.add(targetKey);
+    }
+
+    expandedFolders.value = next;
+    selectedPath.value = folderPath;
+  }
+
   function hydrateSortPreferences(
     savedFolderSorts?: Record<string, unknown>,
     savedManualOrders?: Record<string, unknown>
@@ -646,7 +782,14 @@ export const useWorkspaceStore = defineStore("workspace", () => {
   }
 
   async function hydrateWorkspaces(
-    saved: Array<{ id: string; name: string; rootPath: string; collapsed?: boolean; sortOrder?: unknown }>
+    saved: Array<{
+      id: string;
+      name: string;
+      rootPath: string;
+      collapsed?: boolean;
+      sortOrder?: unknown;
+      remoteImageMode?: unknown;
+    }>
   ) {
     workspaces.value = saved.map((w) => ({
       id: w.id,
@@ -654,6 +797,7 @@ export const useWorkspaceStore = defineStore("workspace", () => {
       rootPath: w.rootPath,
       collapsed: Boolean(w.collapsed),
       sortOrder: isValidSortOrder(w.sortOrder) ? w.sortOrder : undefined,
+      remoteImageMode: isValidRemoteImageMode(w.remoteImageMode) ? w.remoteImageMode : undefined,
       tree: null,
     }));
     const next = new Set(expandedFolders.value);
@@ -680,6 +824,8 @@ export const useWorkspaceStore = defineStore("workspace", () => {
     findWorkspaceForPath,
     getFilesInWorkspace,
     getWorkspaceEffectiveSort,
+    getEffectiveRemoteImageMode,
+    setWorkspaceRemoteImageMode,
     getFolderExplicitSort,
     getDirectoryEffectiveSort,
     setWorkspaceSortOrder,
@@ -702,6 +848,7 @@ export const useWorkspaceStore = defineStore("workspace", () => {
     toggleFolder,
     isFolderExpanded,
     revealFileInTree,
+    jumpToFolder,
     hydrateSortPreferences,
     hydrateWorkspaces,
   };

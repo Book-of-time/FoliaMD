@@ -17,17 +17,20 @@
 - 任意添加**多个笔记库**
 - **自动保存和可恢复的本地版本编辑历史**（零笔记库污染）
 - **双栏 / 三栏浏览编辑**以及**行级文件对比（Diff）**
-- **双链断链提示 & 重命名引用同步**、**列编辑与多光标**
 - 可自定义的**快捷键与鼠标手势**
-- 持久会话的**分栏终端窗口**
+- **分栏终端窗口**
 - **YAML 配色代码**直接复制粘贴，**简/繁/英/日四语界面**
-- **单文件 (<9MB)**、**运行内存(<5MB)**、轻量极速启动
+- **绿色免安装单文件 (<10MB)**、**运行内存(<10MB)**、轻量极速启动
 
+![深色](https://github.mianao.info/https://raw.githubusercontent.com/harry10086/picx-images-hosting/master/folia/深色.webp)
+
+![双栏浅](https://github.mianao.info/https://raw.githubusercontent.com/harry10086/picx-images-hosting/master/folia/双栏浅.webp)
 如果你和我一样，只是信息收集、日常写作、记录、整理和阅读 Markdown 文档，那应该用得上这款轻量笔记软件 **Folia**。
 
 > 虽然说是全平台，实际上 Linux 和 macOS 我都没测过，macOS 我没条件测，Linux 我实在不想测，因为之前测 **RimeTune** 时把我搞累了，不想碰了。
 > 如有需要请自行 AI 去改吧，改完记得 PR 就好，反正我也都是 AI。
 
+![浅色](https://github.mianao.info/https://raw.githubusercontent.com/harry10086/picx-images-hosting/master/folia/浅色.webp)
 ---
 
 ## 核心特性
@@ -39,6 +42,7 @@
 - **侧边栏自动隐藏、自动跟随与笔记库高亮**：支持固定显示、一键折叠或**鼠标贴边自动隐藏/滑出**；点击或切换任意标签页时，左侧文件树会自动展开所在目录、高亮所属笔记库与当前文件并平滑滚动定位。
 - **持久化内嵌命令终端分栏（PTY + xterm.js）**：点击左侧栏任意笔记库横条上的终端图标，即可在右侧分栏直接打开该目录的真实交互终端（Windows 默认自动使用 Git Bash，支持自由切换 PowerShell / CMD / Zsh / 自定义路径及调整字体、字号、行高与光标样式）；**切换/关闭同栏文档或跨分栏拖拽终端时完整保留终端进程与历史输出不重启**，且打开终端后新开笔记会自动落入非终端文档栏。
 - **零侵入目录结构**：不强制图片或附件存放路径，不在笔记库内写入 `.folia` 等隐藏文件夹；安装版配置与历史保存在系统应用数据目录（Windows 为 `%APPDATA%\Folia`），**Windows 便携版**在程序同级目录保留 `portable.txt` 时自动将全部数据保存在同级 `data/` 目录实现真正绿色免安装。
+![双栏](https://github.mianao.info/https://raw.githubusercontent.com/harry10086/picx-images-hosting/master/folia/双栏.webp)
 
 ### 2. CodeMirror 6 双模式编辑器与 HTML 预览
 - **实时预览 & 源码双栏预览一键切换**：
@@ -58,9 +62,12 @@
   - 可折叠目录大纲（点击定位 + 滚动高亮当前章节）与右侧仿 VS Code 风格高 DPI 微缩排版缩略图（支持独立开关与拖拽定位）。
   - **大文件自动降级**：单文件超过 `512 KB` 自动切换为高性能单栏源码模式并关闭重型内联组件，保障流畅不卡顿。
 
+![三栏](https://github.mianao.info/https://raw.githubusercontent.com/harry10086/picx-images-hosting/master/folia/三栏.webp)
+
 ### 3. 跨平台图片与附件管理
 - **自定义本地资源协议 `folia-asset://`**：在 Rust 侧校验工作区安全边界、规范化中文与空格路径，自动兼容 Obsidian 风格的 `_resources` 附件目录回退解析，并返回 `Cache-Control: no-store`，确保相对路径图片在 Windows / macOS / Linux 三端一致渲染。
-- **粘贴与拖拽自动落盘**：剪贴板截图粘贴或外部图片拖入编辑器自动保存至指定目录（支持当前笔记子目录 `./images`、同级目录、工作区统一附件目录），自动插入 POSIX 风格相对路径。
+- **粘贴与拖拽自动落盘**：剪贴板截图粘贴或外部图片拖入编辑器自动保存至指定目录（支持当前笔记子目录 `./images`、同级目录、工作区统一附件目录或**自定义指定文件夹路径**），自动插入 POSIX 风格相对路径。
+- **外部网络图片一键本地化（支持分笔记库手动 / 自动）**：文档工具栏提供一键下载按钮，经 Rust 端绕过跨域限制将文档中的外部 `http(s)` 图片并发下载到本地并替换为相对路径（支持按内容哈希去重与防盗链重试、自动跳过代码块）；支持全局配置与**按笔记库单独覆盖**「仅手动」或「自动（粘贴含图文本与保存时自动下载）」。
 - **底部可折叠附件栏**：浏览当前笔记所在目录及常见子目录中的图片、PDF 与其他附件，随文件增删自动实时刷新，支持缩略图预览、一键插入 Markdown 引用、复制相对路径与灯箱大图查看。
 
 ### 4. 安全防覆盖、本地版本历史、编码无损与崩溃恢复
@@ -85,13 +92,17 @@
 
 ### 6. 多语言界面、YAML 主题配色、快捷键手势与导出
 - **四语界面即时热切换**：内置**简体中文、繁體中文、English、日本語**，默认自动跟随系统语言，可在「设置 → 界面主题与语言」中随时切换立即生效。
-- **16 套内置纸感主题 + 无限自定义主题**：内置 10 套浅色主题与 6 套深色主题，顶栏提供一键深浅模式切换；支持彩色渲染 / 单色渲染、圆角风格、边栏始终深色、自定义字体/字号/行距与界面缩放。
+- **20 套内置纸感主题 + 无限自定义主题**：内置 10 套浅色主题与 10 套深色主题，顶栏提供一键深浅模式切换；支持彩色渲染 / 单色渲染、圆角风格、边栏始终深色、自定义字体/字号/行距与界面缩放。
 - **可视化微调 & YAML 配色代码编辑**：支持新建、更新与删除自定义主题卡片，支持像 YAML 代码一样直接编辑、**复制 / 粘贴 / 导入 `.yaml` / 导出 `.yaml`** 分享配色方案。
 - **可自定义快捷键与鼠标手势**：所有全局快捷键与右键鼠标手势均可在设置中可视化录制与编辑。
-- **HTML & PDF 导出**：
-  - 导出单文件 HTML（自动应用当前主题配色，并将本地相对图片转为 Base64 内嵌以支持离线分享）。
-  - 导出 PDF（调用系统打印配合专用 `@media print` 排版样式，零额外包体膨胀）。
-- **自动更新检查**：设置中心内置「关于与更新」，支持启动时自动检查或手动查询 GitHub Releases 新版本并跳转下载。
+- **HTML / PDF / Word 导出**：
+  - 右上角统一「导出」菜单支持导出单文件 HTML（本地图片 Base64 内嵌）、打印/导出 PDF、零依赖导出 Word（`.doc`）。
+- **检查更新与内置使用说明**：设置中心内置「检查更新」，支持启动自动检查或手动查询 GitHub Releases 新版本，并可一键在标签页打开完整的四语 Markdown 使用说明。
+
+![主题设置](https://github.mianao.info/https://raw.githubusercontent.com/harry10086/picx-images-hosting/master/folia/主题设置.webp)
+![编辑设置](https://github.mianao.info/https://raw.githubusercontent.com/harry10086/picx-images-hosting/master/folia/编辑设置.webp)
+![鼠标手势](https://github.mianao.info/https://raw.githubusercontent.com/harry10086/picx-images-hosting/master/folia/鼠标手势.webp)
+![终端](https://github.mianao.info/https://raw.githubusercontent.com/harry10086/picx-images-hosting/master/folia/终端.webp)
 
 ---
 

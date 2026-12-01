@@ -32,6 +32,7 @@ import {
   PinOff,
   Check,
   Terminal as TerminalIcon,
+  ImageDown,
 } from "lucide-vue-next";
 import MarkdownEditor from "./MarkdownEditor.vue";
 import MarkdownPreviewPane from "./MarkdownPreviewPane.vue";
@@ -40,6 +41,7 @@ import OutlinePanel from "./OutlinePanel.vue";
 import AttachmentBar from "./AttachmentBar.vue";
 import { toAssetUrl, ipc, isTauriRuntime } from "@/core/ipc/client";
 import type { HeadingItem } from "@/core/markdown/outline";
+import { listUniqueRemoteImageUrls } from "@/core/markdown/remoteImages";
 import { tabDragState, resetTabDragState } from "@/core/ui/tabDrag";
 import { useTabsStore, type EditorPane, type OpenTab } from "@/stores/tabs";
 import { useSettingsStore } from "@/stores/settings";
@@ -58,6 +60,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: "export-html", tabId: string): void;
   (e: "export-pdf", tabId: string): void;
+  (e: "export-word", tabId: string): void;
   (e: "image-lightbox", payload: { src: string; alt: string }): void;
   (e: "expand-sidebar"): void;
 }>();
@@ -81,6 +84,7 @@ let resizingSourceSplit = false;
 const canScrollLeft = ref(false);
 const canScrollRight = ref(false);
 const tabListMenuOpen = ref(false);
+const exportMenuOpen = ref(false);
 let stripResizeObserver: ResizeObserver | null = null;
 
 // Pure pointer-based tab drag tracking (avoids Tauri WebView2 HTML5 DnD interception!)
@@ -113,6 +117,25 @@ const activeTab = computed(() => {
 });
 
 const terminalTabs = computed(() => props.pane.tabs.filter((t) => t.kind === "terminal"));
+
+const remoteImageCount = computed(() => {
+  const tab = activeTab.value;
+  if (!tab || tab.kind !== "markdown" || tab.isVirtual || !tab.content) return 0;
+  return listUniqueRemoteImageUrls(tab.content).length;
+});
+
+const isDownloadingRemoteImages = computed(() =>
+  activeTab.value ? tabsStore.downloadingImagesTabIds.has(activeTab.value.id) : false
+);
+
+function handleDownloadRemoteImages() {
+  if (!activeTab.value || isDownloadingRemoteImages.value) return;
+  void tabsStore.localizeRemoteImagesInTab(activeTab.value.id, {
+    forceRetry: true,
+    saveAfter: false,
+    silentIfNone: false,
+  });
+}
 
 const isDarkAppearance = computed(() => {
   if (settings.state.appearance === "dark") return true;
@@ -469,7 +492,11 @@ onBeforeUnmount(() => {
   stopSourceSplitResize();
 });
 
-defineExpose({ scrollTop, scrollBottom });
+function openFindBar(withReplace = false) {
+  editorRef.value?.openFindBar(withReplace);
+}
+
+defineExpose({ scrollTop, scrollBottom, openFindBar });
 </script>
 
 <template>
@@ -547,8 +574,20 @@ defineExpose({ scrollTop, scrollBottom });
             @click.stop="tabsStore.closeTab(pane.id, tab.id)"
             data-tip="关闭标签 (Ctrl+W)"
           >
-            <X :size="15" :stroke-width="2.3" />
+            <X :size="14" :stroke-width="2.2" />
           </button>
+
+          <!-- Chrome-style smooth inverted concave bottom corners for the active tab -->
+          <template v-if="pane.activeTabId === tab.id">
+            <svg class="tab-curve tab-curve-left" width="9" height="9" viewBox="0 0 9 9" aria-hidden="true">
+              <path d="M 0 9 L 0 8.5 A 7.5 7.5 0 0 0 7.5 1 L 7.5 0 L 9 0 L 9 9 Z" fill="var(--bg-surface)" />
+              <path d="M 0 8.5 A 7.5 7.5 0 0 0 7.5 1 L 7.5 0" fill="none" stroke="var(--border-color)" stroke-width="1" />
+            </svg>
+            <svg class="tab-curve tab-curve-right" width="9" height="9" viewBox="0 0 9 9" aria-hidden="true">
+              <path d="M 0 9 L 0 8.5 A 7.5 7.5 0 0 0 7.5 1 L 7.5 0 L 9 0 L 9 9 Z" fill="var(--bg-surface)" />
+              <path d="M 0 8.5 A 7.5 7.5 0 0 0 7.5 1 L 7.5 0" fill="none" stroke="var(--border-color)" stroke-width="1" />
+            </svg>
+          </template>
         </div>
 
         <!-- Dedicated window drag spacer right after the tabs -->
@@ -685,6 +724,24 @@ defineExpose({ scrollTop, scrollBottom });
             <MapIcon :size="15" />
           </button>
           <button
+            v-if="!activeTab.isVirtual"
+            class="tb-btn tb-remote-img-btn"
+            :class="{ 'has-remote': remoteImageCount > 0, 'is-busy': isDownloadingRemoteImages }"
+            :disabled="isDownloadingRemoteImages"
+            @click="handleDownloadRemoteImages"
+            :data-tip="
+              isDownloadingRemoteImages
+                ? t('editor.downloadingImagesTip')
+                : remoteImageCount > 0
+                  ? t('editor.downloadImagesCountTip', { count: remoteImageCount })
+                  : t('editor.downloadImagesTip')
+            "
+          >
+            <ImageDown :size="15" />
+            <span v-if="remoteImageCount > 0 && !isDownloadingRemoteImages" class="tb-remote-dot" />
+          </button>
+          <button
+            v-if="!activeTab.isVirtual"
             class="tb-btn"
             :class="{ active: settings.state.showAttachmentsBar }"
             @click="settings.state.showAttachmentsBar = !settings.state.showAttachmentsBar"
@@ -693,18 +750,47 @@ defineExpose({ scrollTop, scrollBottom });
             <Paperclip :size="15" />
           </button>
           <button
+            v-if="!activeTab.isVirtual"
             class="tb-btn"
             @click="tabsStore.openHistoryModal(activeTab.id)"
             :data-tip="t('editor.historyTip')"
           >
             <HistoryIcon :size="15" />
           </button>
-          <button class="tb-btn" @click="emit('export-html', activeTab.id)" :data-tip="t('editor.exportHtmlTip')">
-            <Download :size="15" />
-          </button>
-          <button class="tb-btn" @click="emit('export-pdf', activeTab.id)" :data-tip="t('editor.exportPdfTip')">
-            <Printer :size="15" />
-          </button>
+          <div class="export-dropdown-wrap">
+            <button
+              class="tb-btn"
+              :class="{ active: exportMenuOpen }"
+              @click.stop="exportMenuOpen = !exportMenuOpen; tabListMenuOpen = false"
+              :data-tip="t('editor.exportMenuTip')"
+            >
+              <Download :size="15" />
+            </button>
+            <div v-if="exportMenuOpen" class="tab-dropdown-backdrop" @click="exportMenuOpen = false" />
+            <div v-if="exportMenuOpen" class="export-dropdown-menu" @click.stop>
+              <button
+                class="export-menu-item"
+                @click="exportMenuOpen = false; emit('export-html', activeTab.id)"
+              >
+                <Download :size="14" />
+                <span>{{ t("editor.exportHtmlItem") }}</span>
+              </button>
+              <button
+                class="export-menu-item"
+                @click="exportMenuOpen = false; emit('export-pdf', activeTab.id)"
+              >
+                <Printer :size="14" />
+                <span>{{ t("editor.exportPdfItem") }}</span>
+              </button>
+              <button
+                class="export-menu-item"
+                @click="exportMenuOpen = false; emit('export-word', activeTab.id)"
+              >
+                <FileText :size="14" />
+                <span>{{ t("editor.exportWordItem") }}</span>
+              </button>
+            </div>
+          </div>
         </template>
 
         <template v-else-if="activeTab && activeTab.kind === 'html'">
@@ -922,7 +1008,7 @@ defineExpose({ scrollTop, scrollBottom });
             />
           </div>
           <AttachmentBar
-            v-if="settings.state.showAttachmentsBar && activeTab.kind === 'markdown'"
+            v-if="settings.state.showAttachmentsBar && activeTab.kind === 'markdown' && !activeTab.isVirtual"
             :note-path="activeTab.path"
             @insert-markdown="handleInsertMarkdown"
             @preview-image="(p) => emit('image-lightbox', p)"
@@ -1146,7 +1232,29 @@ defineExpose({ scrollTop, scrollBottom });
 
 <style scoped>
 .editor-pane { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg-surface); overflow: hidden; position: relative; }
-.tab-bar { height: 38px; flex-shrink: 0; display: flex; align-items: center; background: var(--bg-base); border-bottom: 1px solid var(--border-color); padding: 0 6px; gap: 4px; user-select: none; position: relative; }
+.tab-bar {
+  height: 38px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  background: var(--bg-base);
+  padding: 0 6px;
+  gap: 4px;
+  user-select: none;
+  position: relative;
+}
+/* Bottom hairline rendered as a layer under .tab-strip so the active Chrome tab seamlessly covers it */
+.tab-bar::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--border-color);
+  z-index: 1;
+  pointer-events: none;
+}
 .editor-pane.is-split-pane.is-active-pane .tab-bar::before {
   content: "";
   position: absolute;
@@ -1155,6 +1263,7 @@ defineExpose({ scrollTop, scrollBottom });
   right: 0;
   height: 2px;
   background: var(--accent);
+  z-index: 4;
   pointer-events: none;
 }
 .expand-sidebar-btn { flex-shrink: 0; }
@@ -1171,6 +1280,8 @@ defineExpose({ scrollTop, scrollBottom });
   color: var(--text-secondary);
   border-radius: 5px;
   cursor: pointer;
+  position: relative;
+  z-index: 2;
 }
 .tab-scroll-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
 
@@ -1179,11 +1290,14 @@ defineExpose({ scrollTop, scrollBottom });
   min-width: 0;
   height: 100%;
   display: flex;
-  align-items: center;
-  gap: 3px;
+  align-items: flex-end;
+  gap: 2px;
+  padding: 0 8px;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
+  position: relative;
+  z-index: 2;
 }
 .tab-strip::-webkit-scrollbar { display: none; }
 
@@ -1194,29 +1308,70 @@ defineExpose({ scrollTop, scrollBottom });
 }
 
 .tab-item {
-  height: 30px;
-  max-width: 210px;
-  min-width: 82px;
+  height: 28px;
+  margin-bottom: 4px;
+  max-width: 215px;
+  min-width: 84px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 0 5px 0 10px;
-  border-radius: var(--radius-sm);
+  padding: 0 6px 0 11px;
+  border-radius: 8px;
   font-size: 12.5px;
   color: var(--text-secondary);
   cursor: pointer;
   flex-shrink: 0;
   border: 1px solid transparent;
+  background: transparent;
   position: relative;
-  transition: background 0.12s, border-color 0.12s, opacity 0.12s;
+  z-index: 1;
+  transition: background 0.12s, color 0.12s, opacity 0.12s;
 }
-.tab-item:hover { background: var(--bg-hover); color: var(--text-primary); }
+.tab-item:not(.active):hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+/* Chrome-style subtle short vertical divider between adjacent inactive tabs */
+.tab-item:not(.active):not(:hover):not(.split-selected)
+  + .tab-item:not(.active):not(:hover):not(.split-selected):not(.drop-before)::before {
+  content: "";
+  position: absolute;
+  left: -2px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 1px;
+  height: 14px;
+  background: var(--border-color);
+  opacity: 0.9;
+  pointer-events: none;
+}
 .tab-item.active {
+  height: 32px;
+  margin-bottom: 0;
+  padding-bottom: 1px;
   background: var(--bg-surface);
   color: var(--text-primary);
   font-weight: 600;
-  box-shadow: var(--shadow-sm);
-  border-color: var(--border-color);
+  border: 1px solid var(--border-color);
+  border-bottom: none;
+  border-radius: 9px 9px 0 0;
+  z-index: 3;
+}
+.tab-curve {
+  position: absolute;
+  bottom: 0;
+  width: 9px;
+  height: 9px;
+  pointer-events: none;
+  z-index: 3;
+  display: block;
+}
+.tab-curve-left {
+  left: -8px;
+}
+.tab-curve-right {
+  right: -8px;
+  transform: scaleX(-1);
 }
 .tab-item.pinned {
   min-width: 72px;
@@ -1226,6 +1381,16 @@ defineExpose({ scrollTop, scrollBottom });
   background: var(--accent-soft);
   color: var(--accent);
 }
+.tab-item.active.split-selected {
+  height: 28px;
+  margin-bottom: 4px;
+  padding-bottom: 0;
+  border-radius: 8px;
+  border: 1px solid var(--accent);
+}
+.tab-item.active.split-selected .tab-curve {
+  display: none;
+}
 .tab-item.is-dragging {
   opacity: 0.4;
 }
@@ -1233,21 +1398,23 @@ defineExpose({ scrollTop, scrollBottom });
   content: "";
   position: absolute;
   left: -3px;
-  top: 3px;
-  bottom: 3px;
+  top: 4px;
+  bottom: 4px;
   width: 2.5px;
   border-radius: 2px;
   background: var(--accent);
+  z-index: 6;
 }
 .tab-item.drop-after::after {
   content: "";
   position: absolute;
   right: -3px;
-  top: 3px;
-  bottom: 3px;
+  top: 4px;
+  bottom: 4px;
   width: 2.5px;
   border-radius: 2px;
   background: var(--accent);
+  z-index: 6;
 }
 
 .split-order-badge {
@@ -1271,8 +1438,8 @@ defineExpose({ scrollTop, scrollBottom });
 /* Larger, clearer tab close button & pin indicator */
 .tab-close,
 .tab-pin-btn {
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
   flex-shrink: 0;
   border: none;
   background: transparent;
@@ -1282,8 +1449,14 @@ defineExpose({ scrollTop, scrollBottom });
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  opacity: 0.85;
+  opacity: 0.55;
   transition: background 0.12s, color 0.12s, opacity 0.12s;
+}
+.tab-item.active .tab-close,
+.tab-item.active .tab-pin-btn,
+.tab-item:hover .tab-close,
+.tab-item:hover .tab-pin-btn {
+  opacity: 0.85;
 }
 .tab-pin-btn { color: var(--accent); opacity: 0.95; }
 .tab-pin-btn:hover { background: var(--accent-soft); }
@@ -1351,7 +1524,57 @@ defineExpose({ scrollTop, scrollBottom });
 .td-close { width: 22px; height: 22px; border: none; background: transparent; color: var(--text-secondary); border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
 .td-close:hover { background: color-mix(in srgb, var(--danger) 16%, transparent); color: var(--danger); }
 
+.tb-remote-img-btn { position: relative; }
+.tb-remote-img-btn.has-remote { color: var(--accent); }
+.tb-remote-img-btn.is-busy { opacity: 0.65; cursor: wait; animation: folia-pulse 1s ease-in-out infinite; }
+.tb-remote-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  pointer-events: none;
+}
+@keyframes folia-pulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 1; }
+}
+
 .pane-toolbar { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
+.export-dropdown-wrap { position: relative; display: inline-flex; }
+.export-dropdown-menu {
+  position: absolute;
+  top: 34px;
+  right: 0;
+  min-width: 176px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  padding: 5px;
+  z-index: 2600;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.export-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  text-align: left;
+  white-space: nowrap;
+}
+.export-menu-item:hover { background: var(--bg-hover); color: var(--accent); }
 .tb-btn { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; border: none; background: transparent; color: var(--text-secondary); border-radius: var(--radius-sm); cursor: pointer; }
 .tb-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
 .tb-btn.active { background: var(--accent-soft); color: var(--accent); }

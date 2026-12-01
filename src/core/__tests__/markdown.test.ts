@@ -1,15 +1,36 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+import { computed } from "vue";
 import { createPinia, setActivePinia } from "pinia";
 import { Decoration } from "@codemirror/view";
 import { EditorState, EditorSelection } from "@codemirror/state";
 import { extractOutline, slugifyHeading, findAnchorLine } from "@/core/markdown/outline";
-import { buildAutoSurroundTransaction } from "@/core/markdown/formatCommands";
+import { buildAutoSurroundTransaction, markdownFormatKeymap, orderedListAutoRenumberExtension } from "@/core/markdown/formatCommands";
+import { DEFAULT_SHORTCUTS, shouldBlockNativeBrowserShortcut } from "@/core/shortcuts/keymap";
 import {
   assembleSafeDecorationSet,
   decorateInlinePatterns,
   resolveImageSrc,
   parseAbbreviationDef,
+  parseTableAlignments,
+  splitTableRowCells,
+  parseDetailsBlock,
+  renderSimpleInlineHtml,
 } from "@/core/markdown/livePreview";
+import { buildWordDocument } from "@/core/export/exporter";
+import {
+  parseSvgViewBoxDimensions,
+  prepareMermaidSvgString,
+} from "@/core/export/mermaidExport";
+import {
+  extractRemoteImageRefs,
+  listUniqueRemoteImageUrls,
+  replaceRemoteImageUrls,
+} from "@/core/markdown/remoteImages";
+import {
+  computeMarkdownHeadingFoldRange,
+  computeStickyHeadingChain,
+} from "@/core/markdown/headingFolding";
+import { Text } from "@codemirror/state";
 import {
   highlightCodeBlock,
   loadCodeLanguage,
@@ -20,7 +41,8 @@ import { compareSemver } from "@/core/update/updater";
 import { LIGHT_THEMES, DARK_THEMES, findThemeById } from "@/core/theme/themes";
 import { parseThemeYaml, serializeThemeToYaml } from "@/core/theme/themeYaml";
 import { useTabsStore } from "@/stores/tabs";
-import { useWorkspaceStore } from "@/stores/workspace";
+import { ipc } from "@/core/ipc/client";
+import { collectFolderJumpItems, useWorkspaceStore } from "@/stores/workspace";
 import { setLocalePreference, t } from "@/core/i18n";
 import {
   isWikilinkTargetValid,
@@ -86,12 +108,16 @@ describe("Relative Image Path Resolution", () => {
 });
 
 describe("Folia Theme System", () => {
-  it("includes Studio Daylight and Obsidian Night presets with 5 swatches each", () => {
-    expect(LIGHT_THEMES.length).toBeGreaterThanOrEqual(8);
-    expect(DARK_THEMES.length).toBeGreaterThanOrEqual(5);
+  it("includes 10 light and 10 dark presets with 5 swatches each", () => {
+    expect(LIGHT_THEMES.length).toBe(10);
+    expect(DARK_THEMES.length).toBe(10);
+    for (const theme of [...LIGHT_THEMES, ...DARK_THEMES]) {
+      expect(theme.swatches).toHaveLength(5);
+    }
     const studio = findThemeById("studio-daylight", "light");
     expect(studio.name).toBe("Studio Daylight");
-    expect(studio.swatches).toHaveLength(5);
+    expect(findThemeById("rose-pine", "dark").name).toBe("Rosé Pine");
+    expect(findThemeById("oled-graphite", "dark").name).toBe("OLED Graphite");
   });
 });
 
@@ -525,5 +551,421 @@ colors:
     // Active pane is now leftPane (terminal), so next document routes to rightPane (document pane)
     expect(tabsStore.activePaneId).toBe(leftPane.id);
     expect(tabsStore.resolveTargetPaneForDocument().id).toBe(rightPane.id);
+  });
+
+  it("parses GFM table alignments, escaped pipes, <details> blocks, and exports Word-compatible HTML", async () => {
+    expect(parseTableAlignments("| :--- | :---: | ---: |")).toEqual(["left", "center", "right"]);
+    expect(splitTableRowCells("| 转义竖线 \\| 测试 | *斜体内容* | 99,999 |")).toEqual([
+      "转义竖线 | 测试",
+      "*斜体内容*",
+      "99,999",
+    ]);
+
+    // Table cell manual <br> variants should render as <br>, while inline code `<br>` stays escaped
+    expect(
+      renderSimpleInlineHtml("第一行<br>第二行<BR>第三行<br/>第四行<br />保留 `<br>` 代码")
+    ).toBe("第一行<br>第二行<br>第三行<br>第四行<br>保留 <code>&lt;br&gt;</code> 代码");
+
+    const parsedDetails = parseDetailsBlock(
+      `<details>\n<summary>点击展开/折叠详细内容</summary>\n\n### 标题\n- 项 1\n</details>`
+    );
+    expect(parsedDetails.defaultOpen).toBe(false);
+    expect(parsedDetails.summary).toBe("点击展开/折叠详细内容");
+    expect(parsedDetails.bodyMarkdown).toContain("### 标题");
+
+    const wordDoc = await buildWordDocument(
+      "测试文档",
+      "| 左 | 中 | 右 |\n| :--- | :---: | ---: |\n| A | B | 100 |",
+      null
+    );
+    expect(wordDoc).toContain("urn:schemas-microsoft-com:office:word");
+    expect(wordDoc).toContain('align="center"');
+    expect(wordDoc).toContain('align="right"');
+  });
+
+  it("opens built-in virtual Markdown User Guide as a read-only tab without dirtying or duplicating", async () => {
+    setActivePinia(createPinia());
+    const tabsStore = useTabsStore();
+    const first = tabsStore.openVirtualMarkdown("folia://docs/user-guide.md", "Folia 使用说明.md", "# 标题");
+    expect(first.isVirtual).toBe(true);
+    expect(first.readOnly).toBe(true);
+    expect(first.dirty).toBe(false);
+
+    // Virtual read-only tab ignores edits and disk saves
+    tabsStore.updateTabContent(first.id, "# 被修改");
+    expect(first.content).toBe("# 标题");
+    expect(first.dirty).toBe(false);
+    expect(await tabsStore.saveTab(first.id, true, true)).toBe(false);
+
+    // Re-opening refreshes content/title in-place instead of opening duplicate tabs
+    const second = tabsStore.openVirtualMarkdown("folia://docs/user-guide.md", "Folia User Guide.md", "# Updated");
+    expect(second.id).toBe(first.id);
+    expect(second.name).toBe("Folia User Guide.md");
+    expect(second.content).toBe("# Updated");
+    expect(tabsStore.allOpenTabs.length).toBe(1);
+  });
+
+  it("extracts and replaces external http(s) image URLs while skipping code blocks and inline code", () => {
+    const md = [
+      "# 标题",
+      "![图1](https://example.com/a.png \"说明\")",
+      "![括号](https://en.wikipedia.org/wiki/Foo_(bar).jpg)",
+      'HTML图：<img alt="x" src="https://cdn.example.com/b.webp" width="300" />',
+      "重复链接：![图1副本](https://example.com/a.png)",
+      "本地图：![本地](./images/local.png)",
+      "行内代码跳过：`![code](https://example.com/ignore1.png)`",
+      "```markdown",
+      "![代码块跳过](https://example.com/ignore2.png)",
+      '<img src="https://example.com/ignore3.png" />',
+      "```",
+    ].join("\n");
+
+    const refs = extractRemoteImageRefs(md);
+    expect(refs).toHaveLength(4);
+    expect(listUniqueRemoteImageUrls(md)).toEqual([
+      "https://example.com/a.png",
+      "https://en.wikipedia.org/wiki/Foo_(bar).jpg",
+      "https://cdn.example.com/b.webp",
+    ]);
+
+    const map = new Map<string, string>([
+      ["https://example.com/a.png", "images/a-12345678.png"],
+      ["https://en.wikipedia.org/wiki/Foo_(bar).jpg", "images/my photo.jpg"],
+      ["https://cdn.example.com/b.webp", "images/b-87654321.webp"],
+    ]);
+    const { content, replacedCount } = replaceRemoteImageUrls(md, map);
+    expect(replacedCount).toBe(4);
+    expect(content).toContain('![图1](images/a-12345678.png "说明")');
+    expect(content).toContain("![括号](<images/my photo.jpg>)");
+    expect(content).toContain('src="images/b-87654321.webp"');
+    expect(content).toContain("![图1副本](images/a-12345678.png)");
+    // Code spans & fenced blocks remain completely untouched
+    expect(content).toContain("`![code](https://example.com/ignore1.png)`");
+    expect(content).toContain("![代码块跳过](https://example.com/ignore2.png)");
+    expect(content).toContain('<img src="https://example.com/ignore3.png" />');
+  });
+
+  it("resolves per-workspace remote image download mode with global fallback", () => {
+    setActivePinia(createPinia());
+    const wsStore = useWorkspaceStore();
+    wsStore.workspaces = [
+      { id: "ws-a", name: "A库", rootPath: "D:\\VaultA", collapsed: false, remoteImageMode: "auto", tree: null },
+      { id: "ws-b", name: "B库", rootPath: "D:\\VaultB", collapsed: false, remoteImageMode: "manual", tree: null },
+      { id: "ws-c", name: "C库", rootPath: "D:\\VaultC", collapsed: false, tree: null },
+    ];
+
+    expect(wsStore.getEffectiveRemoteImageMode("ws-a", "manual")).toBe("auto");
+    expect(wsStore.getEffectiveRemoteImageMode("ws-b", "auto")).toBe("manual");
+    expect(wsStore.getEffectiveRemoteImageMode("ws-c", "manual")).toBe("manual");
+    expect(wsStore.getEffectiveRemoteImageMode("ws-c", "auto")).toBe("auto");
+
+    wsStore.setWorkspaceRemoteImageMode("ws-a", null);
+    expect(wsStore.getEffectiveRemoteImageMode("ws-a", "manual")).toBe("manual");
+  });
+
+  it("computes Markdown heading fold ranges (skipping fenced code) and Sticky Scroll ancestor chains", () => {
+    const md = [
+      "# 文档总标题",
+      "导语段落",
+      "",
+      "## 第一章",
+      "章节正文",
+      "```bash",
+      "# 这是代码块里的注释，不应中断折叠",
+      "echo ok",
+      "```",
+      "### 1.1 子节",
+      "子节内容 A",
+      "子节内容 B",
+      "",
+      "## 第二章",
+      "第二章内容",
+    ].join("\n");
+
+    const doc = Text.of(md.split("\n"));
+    // H1 folds all the way to line 15 (EOF)
+    const h1Range = computeMarkdownHeadingFoldRange(doc, 1);
+    expect(h1Range).toEqual({ from: doc.line(1).to, to: doc.line(15).to });
+
+    // H2 "## 第一章" (line 4) ignores `#` inside bash fence and stops cleanly before "## 第二章" (line 14), trimming blank line 13 -> line 12
+    const ch1Range = computeMarkdownHeadingFoldRange(doc, 4);
+    expect(ch1Range).toEqual({ from: doc.line(4).to, to: doc.line(12).to });
+
+    // Line 7 (`# 这是代码块里的注释`) is inside a fence -> NOT foldable as heading
+    expect(computeMarkdownHeadingFoldRange(doc, 7)).toBeNull();
+
+    // Sticky Scroll ancestor chain updates dynamically as viewport scrolls down
+    const headings = extractOutline(md);
+    expect(computeStickyHeadingChain(headings, 1).map((h) => h.text)).toEqual([]);
+    expect(computeStickyHeadingChain(headings, 3).map((h) => h.text)).toEqual(["文档总标题"]);
+    expect(computeStickyHeadingChain(headings, 6).map((h) => h.text)).toEqual(["文档总标题", "第一章"]);
+    expect(computeStickyHeadingChain(headings, 11).map((h) => h.text)).toEqual([
+      "文档总标题",
+      "第一章",
+      "1.1 子节",
+    ]);
+    expect(computeStickyHeadingChain(headings, 15).map((h) => h.text)).toEqual([
+      "文档总标题",
+      "第二章",
+    ]);
+  });
+
+  it("auto-renumbers ordered lists when deleting a middle or first item, while preserving nested lists and code blocks", () => {
+    // 1) Deleting middle item `2. 第二项\n` renumbers 3->2, 4->3
+    let state = EditorState.create({
+      doc: "1. 第一项\n2. 第二项\n3. 第三项\n4. 第四项",
+      extensions: [orderedListAutoRenumberExtension],
+    });
+    const line2 = state.doc.line(2);
+    state = state.update({
+      changes: { from: line2.from, to: line2.to + 1, insert: "" },
+      userEvent: "delete.selection",
+    }).state;
+    expect(state.doc.toString()).toBe("1. 第一项\n2. 第三项\n3. 第四项");
+
+    // 2) Deleting first item `1. 第一项\n` renumbers 2->1, 3->2
+    const line1 = state.doc.line(1);
+    state = state.update({
+      changes: { from: line1.from, to: line1.to + 1, insert: "" },
+      userEvent: "delete.backward",
+    }).state;
+    expect(state.doc.toString()).toBe("1. 第三项\n2. 第四项");
+
+    // 3) Deleting a nested sub-item only renumbers that sub-list, leaving outer numbers intact
+    let nested = EditorState.create({
+      doc: "1. 外层一\n   1. 子一\n   2. 子二\n   3. 子三\n2. 外层二",
+      extensions: [orderedListAutoRenumberExtension],
+    });
+    const sub2 = nested.doc.line(3);
+    nested = nested.update({
+      changes: { from: sub2.from, to: sub2.to + 1, insert: "" },
+      userEvent: "delete.selection",
+    }).state;
+    expect(nested.doc.toString()).toBe("1. 外层一\n   1. 子一\n   2. 子三\n2. 外层二");
+
+    // 4) Deleting normal text inside an item does NOT touch list numbers
+    let textDel = EditorState.create({
+      doc: "1. Alpha\n2. Beta\n3. Gamma",
+      extensions: [orderedListAutoRenumberExtension],
+    });
+    const betaLine = textDel.doc.line(2);
+    textDel = textDel.update({
+      changes: { from: betaLine.to - 1, to: betaLine.to, insert: "" },
+      userEvent: "delete.backward",
+    }).state;
+    expect(textDel.doc.toString()).toBe("1. Alpha\n2. Bet\n3. Gamma");
+  });
+
+  it("normalizes Mermaid SVG dimensions, namespaces, and background for PNG/SVG export", () => {
+    expect(parseSvgViewBoxDimensions("-8 -8 416.4 220.2")).toEqual({ width: 416.4, height: 220.2 });
+    expect(parseSvgViewBoxDimensions("0 0 0 100")).toBeNull();
+    expect(parseSvgViewBoxDimensions(null)).toBeNull();
+
+    const raw = `<svg id="m1" width="100%" viewBox="-8 -8 416.4 220.2"><g><text>流程图</text></g></svg>`;
+    const prepared = prepareMermaidSvgString(raw, 800, 450, "#1e1f26");
+    expect(prepared.width).toBe(417);
+    expect(prepared.height).toBe(221);
+    expect(prepared.svgString).toContain('xmlns="http://www.w3.org/2000/svg"');
+    expect(prepared.svgString).toContain('xmlns:xlink="http://www.w3.org/1999/xlink"');
+    expect(prepared.svgString).toContain('width="417" height="221"');
+    expect(prepared.svgString).toContain('<rect x="-8" y="-8" width="100%" height="100%" fill="#1e1f26"/>');
+
+    // Fallback dimensions when viewBox is absent
+    const noVb = prepareMermaidSvgString(`<svg><circle r="10"/></svg>`, 320, 180, "#ffffff");
+    expect(noVb.width).toBe(320);
+    expect(noVb.height).toBe(180);
+    expect(noVb.svgString).toContain('viewBox="0 0 320 180"');
+    expect(noVb.svgString).toContain('fill="#ffffff"');
+  });
+
+  it("restores saved layout active tab reactively without showing the last tab's content", async () => {
+    setActivePinia(createPinia());
+    const tabsStore = useTabsStore();
+
+    const files: Record<string, string> = {
+      "D:\\Vault\\a.md": "# Doc A",
+      "D:\\Vault\\b.md": "# Doc B",
+      "D:\\Vault\\c.md": "# Doc C",
+    };
+    const readSpy = vi.spyOn(ipc, "readFile").mockImplementation(async (p: string) => ({
+      path: p,
+      content: files[p] ?? "",
+      encoding: "UTF-8",
+      hasBom: false,
+      lineEnding: "LF",
+      hash: `h-${p}`,
+      mtimeMs: 1,
+      sizeBytes: (files[p] ?? "").length,
+      isLarge: false,
+    }));
+
+    try {
+      // Mirror EditorPaneView.vue's computed activeTab watching pane.activeTabId
+      const pane0ActiveTab = computed(() => {
+        const pane = tabsStore.panes[0];
+        if (!pane || !pane.activeTabId) return null;
+        return pane.tabs.find((t) => t.id === pane.activeTabId) ?? null;
+      });
+
+      // Case 1: [a, b] with `a` active
+      await tabsStore.restoreLayout({
+        splitDirection: "none",
+        activePaneIndex: 0,
+        panes: [
+          {
+            activePath: "D:\\Vault\\a.md",
+            tabs: [{ path: "D:\\Vault\\a.md" }, { path: "D:\\Vault\\b.md" }],
+          },
+        ],
+      });
+      expect(tabsStore.panes[0].tabs.map((t) => t.name)).toEqual(["a.md", "b.md"]);
+      expect(pane0ActiveTab.value?.path).toBe("D:\\Vault\\a.md");
+      expect(pane0ActiveTab.value?.content).toBe("# Doc A");
+
+      // Case 2: [a, b, c] with `b` active
+      await tabsStore.restoreLayout({
+        splitDirection: "none",
+        activePaneIndex: 0,
+        panes: [
+          {
+            activePath: "D:\\Vault\\b.md",
+            tabs: [
+              { path: "D:\\Vault\\a.md" },
+              { path: "D:\\Vault\\b.md" },
+              { path: "D:\\Vault\\c.md" },
+            ],
+          },
+        ],
+      });
+      expect(tabsStore.panes[0].tabs.map((t) => t.name)).toEqual(["a.md", "b.md", "c.md"]);
+      expect(pane0ActiveTab.value?.path).toBe("D:\\Vault\\b.md");
+      expect(pane0ActiveTab.value?.content).toBe("# Doc B");
+    } finally {
+      readSpy.mockRestore();
+    }
+  });
+
+  it("collects folder-only jump items and jumps cleanly with optional collapseOthers", () => {
+    setActivePinia(createPinia());
+    const wsStore = useWorkspaceStore();
+    wsStore.workspaces = [
+      {
+        id: "ws-1",
+        name: "MyVault",
+        rootPath: "D:\\MyVault",
+        collapsed: false,
+        tree: {
+          name: "MyVault",
+          path: "D:\\MyVault",
+          workspaceId: "ws-1",
+          kind: "folder",
+          extension: "",
+          sizeBytes: 0,
+          mtimeMs: 0,
+          children: [
+            {
+              name: "HugeArchive",
+              path: "D:\\MyVault\\HugeArchive",
+              workspaceId: "ws-1",
+              kind: "folder",
+              extension: "",
+              sizeBytes: 0,
+              mtimeMs: 0,
+              children: [
+                { name: "f1.md", path: "D:\\MyVault\\HugeArchive\\f1.md", workspaceId: "ws-1", kind: "markdown", extension: "md", sizeBytes: 10, mtimeMs: 1 },
+                { name: "f2.md", path: "D:\\MyVault\\HugeArchive\\f2.md", workspaceId: "ws-1", kind: "markdown", extension: "md", sizeBytes: 10, mtimeMs: 1 },
+              ],
+            },
+            {
+              name: "Projects",
+              path: "D:\\MyVault\\Projects",
+              workspaceId: "ws-1",
+              kind: "folder",
+              extension: "",
+              sizeBytes: 0,
+              mtimeMs: 0,
+              children: [
+                {
+                  name: "Folia",
+                  path: "D:\\MyVault\\Projects\\Folia",
+                  workspaceId: "ws-1",
+                  kind: "folder",
+                  extension: "",
+                  sizeBytes: 0,
+                  mtimeMs: 0,
+                  children: [
+                    { name: "plan.md", path: "D:\\MyVault\\Projects\\Folia\\plan.md", workspaceId: "ws-1", kind: "markdown", extension: "md", sizeBytes: 10, mtimeMs: 1 },
+                  ],
+                },
+              ],
+            },
+            { name: "readme.md", path: "D:\\MyVault\\readme.md", workspaceId: "ws-1", kind: "markdown", extension: "md", sizeBytes: 10, mtimeMs: 1 },
+          ],
+        },
+      },
+    ];
+
+    const folders = collectFolderJumpItems(wsStore.displayWorkspaces);
+    // Only workspace + 3 folders, skipping all files
+    expect(folders.map((f) => f.name)).toEqual(["MyVault", "HugeArchive", "Projects", "Folia"]);
+    expect(folders[0].fileCount).toBe(1);
+    expect(folders[1].fileCount).toBe(2);
+    expect(folders[3].relPath).toBe("Projects/Folia");
+    expect(folders[3].depth).toBe(2);
+
+    // Open HugeArchive first, then jump to Projects/Folia with collapseOthers=true
+    wsStore.toggleFolder("D:\\MyVault\\HugeArchive");
+    expect(wsStore.isFolderExpanded("D:\\MyVault\\HugeArchive")).toBe(true);
+
+    wsStore.jumpToFolder("ws-1", "D:\\MyVault\\Projects\\Folia", { collapseOthers: true });
+    expect(wsStore.isFolderExpanded("D:\\MyVault\\HugeArchive")).toBe(false);
+    expect(wsStore.isFolderExpanded("D:\\MyVault\\Projects")).toBe(true);
+    expect(wsStore.isFolderExpanded("D:\\MyVault\\Projects\\Folia")).toBe(true);
+    expect(wsStore.selectedPath).toBe("D:\\MyVault\\Projects\\Folia");
+  });
+
+  it("blocks leaked WebView2 browser shortcuts while keeping editor shortcuts and conflict-free defaults", () => {
+    // 1) All non-empty default global shortcuts must be unique and not collide with Markdown format shortcuts
+    const formatKeys = new Set(markdownFormatKeymap.map((k) => (k.key ?? "").toLowerCase().replace(/-/g, "+")));
+    const seen = new Set<string>();
+    for (const s of DEFAULT_SHORTCUTS) {
+      if (!s.combo) continue;
+      const norm = s.combo.toLowerCase();
+      expect(seen.has(norm), `Duplicate default shortcut: ${s.combo}`).toBe(false);
+      expect(formatKeys.has(norm), `Global shortcut collides with Markdown format key: ${s.combo}`).toBe(false);
+      seen.add(norm);
+    }
+    expect(DEFAULT_SHORTCUTS.some((s) => s.id === "find" && s.combo === "Mod+F")).toBe(true);
+    expect(DEFAULT_SHORTCUTS.some((s) => s.id === "replace" && s.combo === "Mod+H")).toBe(true);
+
+    // 2) WebView2 leak shield blocks native Edge popups & accidental reloads
+    const ev = (key: string, mods: { ctrl?: boolean; shift?: boolean; alt?: boolean } = {}) => ({
+      key,
+      ctrlKey: Boolean(mods.ctrl),
+      metaKey: false,
+      shiftKey: Boolean(mods.shift),
+      altKey: Boolean(mods.alt),
+    });
+    expect(shouldBlockNativeBrowserShortcut(ev("g", { ctrl: true }), true)).toBe(true);
+    expect(shouldBlockNativeBrowserShortcut(ev("G", { ctrl: true, shift: true }), true)).toBe(true);
+    expect(shouldBlockNativeBrowserShortcut(ev("F3"), true)).toBe(true);
+    expect(shouldBlockNativeBrowserShortcut(ev("F7"), true)).toBe(true);
+    expect(shouldBlockNativeBrowserShortcut(ev("F5"), true)).toBe(true);
+    expect(shouldBlockNativeBrowserShortcut(ev("r", { ctrl: true }), true)).toBe(true);
+    expect(shouldBlockNativeBrowserShortcut(ev("u", { ctrl: true }), true)).toBe(true);
+    expect(shouldBlockNativeBrowserShortcut(ev("j", { ctrl: true }), true)).toBe(true);
+    expect(shouldBlockNativeBrowserShortcut(ev("o", { ctrl: true }), true)).toBe(true);
+    expect(shouldBlockNativeBrowserShortcut(ev("ArrowLeft", { alt: true }), true)).toBe(true);
+
+    // 3) Never blocks standard editing or Markdown formatting shortcuts
+    expect(shouldBlockNativeBrowserShortcut(ev("c", { ctrl: true }), true)).toBe(false);
+    expect(shouldBlockNativeBrowserShortcut(ev("v", { ctrl: true }), true)).toBe(false);
+    expect(shouldBlockNativeBrowserShortcut(ev("x", { ctrl: true }), true)).toBe(false);
+    expect(shouldBlockNativeBrowserShortcut(ev("a", { ctrl: true }), true)).toBe(false);
+    expect(shouldBlockNativeBrowserShortcut(ev("z", { ctrl: true }), true)).toBe(false);
+    expect(shouldBlockNativeBrowserShortcut(ev("b", { ctrl: true }), true)).toBe(false);
+    expect(shouldBlockNativeBrowserShortcut(ev("i", { ctrl: true }), true)).toBe(false);
+    expect(shouldBlockNativeBrowserShortcut(ev("d", { ctrl: true }), true)).toBe(false);
+    expect(shouldBlockNativeBrowserShortcut(ev("k", { ctrl: true }), true)).toBe(false);
   });
 });

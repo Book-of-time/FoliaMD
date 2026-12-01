@@ -5,6 +5,7 @@ import { marked } from "marked";
 import { resolveImageSrc, parseAbbreviationDef } from "@/core/markdown/livePreview";
 import { highlightCodeBlock } from "@/core/markdown/codeHighlighter";
 import { HEADING_CUSTOM_ID_RE, slugifyHeading } from "@/core/markdown/outline";
+import { attachMermaidExportToolbar } from "@/core/export/mermaidExport";
 import { useI18n } from "@/core/i18n";
 
 const { t } = useI18n();
@@ -179,6 +180,7 @@ async function enhanceRenderedDom() {
         try {
           const { svg } = await mod.default.render(`folia-sp-mmd-${++mermaidCounter}`, code);
           box.innerHTML = svg;
+          attachMermaidExportToolbar(box, () => box.querySelector("svg"));
         } catch (err) {
           box.classList.add("is-error");
           box.textContent = `Mermaid 语法错误: ${err instanceof Error ? err.message : String(err)}`;
@@ -388,9 +390,41 @@ onMounted(() => {
 }
 .preview-article :deep(blockquote) {
   margin: 10px 0;
-  padding: 4px 14px;
+  padding: 8px 14px;
   border-left: 3px solid var(--md-quote-bar);
+  background: color-mix(in srgb, var(--md-quote-bar) 8%, transparent);
   color: var(--text-secondary);
+}
+.preview-article :deep(blockquote p) {
+  margin: 4px 0;
+}
+.preview-article :deep(blockquote blockquote) {
+  margin: 8px 0 4px;
+  padding: 7px 14px;
+  border-left: 3px solid var(--md-quote-bar);
+  background: color-mix(in srgb, var(--md-quote-bar) 8%, transparent);
+}
+.preview-article :deep(details) {
+  margin: 12px 0;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-base);
+  overflow: hidden;
+}
+.preview-article :deep(summary) {
+  padding: 9px 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  cursor: pointer;
+  user-select: none;
+}
+.preview-article :deep(details[open] > summary) {
+  border-bottom: 1px solid var(--border-color);
+  background: color-mix(in srgb, var(--bg-base) 75%, var(--bg-hover));
+}
+.preview-article :deep(details > *:not(summary)) {
+  margin-left: 14px;
+  margin-right: 14px;
 }
 .preview-article :deep(blockquote.folia-preview-callout) {
   padding: 10px 14px;
@@ -426,6 +460,18 @@ onMounted(() => {
   border-right: 1px solid var(--border-color);
   padding: 9px 14px;
   text-align: left;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: break-word;
+  vertical-align: top;
+}
+.preview-article :deep(th[align="center"]),
+.preview-article :deep(td[align="center"]) {
+  text-align: center;
+}
+.preview-article :deep(th[align="right"]),
+.preview-article :deep(td[align="right"]) {
+  text-align: right;
 }
 .preview-article :deep(th:last-child),
 .preview-article :deep(td:last-child) {

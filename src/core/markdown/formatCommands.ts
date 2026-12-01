@@ -1,5 +1,12 @@
 import { EditorView, type KeyBinding } from "@codemirror/view";
-import { EditorSelection, type EditorState, type Extension, type TransactionSpec } from "@codemirror/state";
+import {
+  EditorSelection,
+  EditorState,
+  type Extension,
+  type Text,
+  type Transaction,
+  type TransactionSpec,
+} from "@codemirror/state";
 import { selectNextOccurrence } from "@codemirror/search";
 
 export const MARKDOWN_SURROUND_PAIRS: Record<string, string> = {
@@ -144,3 +151,195 @@ export const markdownFormatKeymap: KeyBinding[] = [
   { key: "Mod-e", run: (v) => toggleInlineWrap(v, "`") },
   { key: "Mod-Shift-h", run: (v) => toggleInlineWrap(v, "==") },
 ];
+
+const ORDERED_LIST_RE = /^(\s*)(\d+)([.)])(?:\s|$)/;
+
+function buildFencedMask(doc: Text): boolean[] {
+  const mask = new Array<boolean>(doc.lines + 1).fill(false);
+  let fenceChar = "";
+  let fenceLen = 0;
+  for (let i = 1; i <= doc.lines; i++) {
+    const trimmed = doc.line(i).text.trimStart();
+    if (!fenceChar) {
+      const m = /^(`{3,}|~{3,})/.exec(trimmed);
+      if (m) {
+        fenceChar = m[1][0];
+        fenceLen = m[1].length;
+        mask[i] = true;
+      }
+    } else {
+      mask[i] = true;
+      if (new RegExp(`^${fenceChar}{${fenceLen},}\\s*$`).test(trimmed)) {
+        fenceChar = "";
+        fenceLen = 0;
+      }
+    }
+  }
+  return mask;
+}
+
+function leadingIndentWidth(lineText: string): number {
+  let width = 0;
+  for (let i = 0; i < lineText.length; i++) {
+    if (lineText[i] === " ") width += 1;
+    else if (lineText[i] === "\t") width += 4;
+    else break;
+  }
+  return width;
+}
+
+export function computeOrderedListRenumberChanges(
+  tr: Transaction
+): Array<{ from: number; to: number; insert: string }> {
+  if (!tr.docChanged) return [];
+  if (!tr.isUserEvent("delete") || tr.isUserEvent("undo") || tr.isUserEvent("redo")) {
+    return [];
+  }
+
+  const startDoc = tr.startState.doc;
+  const newDoc = tr.state.doc;
+  const startFenceMask = buildFencedMask(startDoc);
+
+  // Collect ordered-list markers that were removed or broken in the deletion
+  interface AffectedGroup {
+    indentWidth: number;
+    delim: string;
+    deletedMinNum: number;
+    anchorLineB: number;
+  }
+  const affectedGroups = new Map<string, AffectedGroup>();
+
+  tr.changes.iterChangedRanges((fromA, toA, fromB, toB) => {
+    if (fromA >= toA) return;
+    const firstLineA = startDoc.lineAt(fromA).number;
+    const lastLineA = startDoc.lineAt(Math.max(fromA, toA - 1)).number;
+
+    for (let ln = firstLineA; ln <= lastLineA; ln++) {
+      if (startFenceMask[ln]) continue;
+      const line = startDoc.line(ln);
+      const m = ORDERED_LIST_RE.exec(line.text);
+      if (!m) continue;
+
+      const markerStart = line.from + m[1].length;
+      const markerEnd = markerStart + m[2].length + m[3].length;
+      // Trigger if the deletion touched the list marker itself or removed the whole line
+      const touchedMarker = fromA < markerEnd && toA > markerStart;
+      const deletedLineBreak = toA > line.to || (fromA <= line.from && toA >= line.to);
+      if (!touchedMarker && !deletedLineBreak) continue;
+
+      const indentWidth = leadingIndentWidth(m[1]);
+      const delim = m[3];
+      const num = parseInt(m[2], 10);
+      const anchorPosB = Math.min(Math.max(0, fromB), newDoc.length);
+      const anchorLineB = newDoc.lineAt(anchorPosB).number;
+      const key = `${indentWidth}:${delim}`;
+      const existing = affectedGroups.get(key);
+      if (!existing) {
+        affectedGroups.set(key, {
+          indentWidth,
+          delim,
+          deletedMinNum: num,
+          anchorLineB,
+        });
+      } else {
+        existing.deletedMinNum = Math.min(existing.deletedMinNum, num);
+      }
+    }
+    void toB;
+  });
+
+  if (affectedGroups.size === 0) return [];
+
+  const newFenceMask = buildFencedMask(newDoc);
+  const allChanges: Array<{ from: number; to: number; insert: string }> = [];
+  const touchedRanges = new Set<number>();
+
+  for (const group of affectedGroups.values()) {
+    const { indentWidth, delim, deletedMinNum, anchorLineB } = group;
+
+    // Find the start of the contiguous list block by scanning upward from anchorLineB
+    let startScan = anchorLineB;
+    let consecutiveBlanks = 0;
+    for (let ln = anchorLineB; ln >= 1; ln--) {
+      if (newFenceMask[ln]) break;
+      const text = newDoc.line(ln).text;
+      if (text.trim() === "") {
+        consecutiveBlanks++;
+        if (consecutiveBlanks > 1) break;
+        continue;
+      }
+      consecutiveBlanks = 0;
+      const ind = leadingIndentWidth(text);
+      if (ind < indentWidth) break;
+      if (ind === indentWidth) {
+        const m = ORDERED_LIST_RE.exec(text);
+        if (m && m[3] === delim) {
+          startScan = ln;
+        } else {
+          if (ln < anchorLineB) break;
+        }
+      }
+    }
+
+    // Collect all sibling items at `indentWidth` & `delim` walking downward from startScan
+    const items: Array<{ lineNum: number; numFrom: number; numTo: number; currentNum: number }> = [];
+    consecutiveBlanks = 0;
+    for (let ln = startScan; ln <= newDoc.lines; ln++) {
+      if (newFenceMask[ln]) break;
+      const line = newDoc.line(ln);
+      if (line.text.trim() === "") {
+        consecutiveBlanks++;
+        if (consecutiveBlanks > 1) break;
+        continue;
+      }
+      consecutiveBlanks = 0;
+      const ind = leadingIndentWidth(line.text);
+      if (ind < indentWidth) break;
+      if (ind === indentWidth) {
+        const m = ORDERED_LIST_RE.exec(line.text);
+        if (m && m[3] === delim) {
+          const numFrom = line.from + m[1].length;
+          const numTo = numFrom + m[2].length;
+          items.push({
+            lineNum: ln,
+            numFrom,
+            numTo,
+            currentNum: parseInt(m[2], 10),
+          });
+        } else if (ln > anchorLineB || items.length > 0) {
+          break;
+        }
+      }
+    }
+
+    if (items.length === 0) continue;
+
+    // If the first item (e.g. `1.`) was deleted and the remaining first item is `2.`, renumber from `1`
+    const firstNum = items[0].currentNum;
+    const baseNum = deletedMinNum < firstNum ? deletedMinNum : firstNum;
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      const expected = baseNum + i;
+      if (item.currentNum !== expected && !touchedRanges.has(item.numFrom)) {
+        touchedRanges.add(item.numFrom);
+        allChanges.push({
+          from: item.numFrom,
+          to: item.numTo,
+          insert: String(expected),
+        });
+      }
+    }
+  }
+
+  allChanges.sort((a, b) => a.from - b.from);
+  return allChanges;
+}
+
+export const orderedListAutoRenumberExtension: Extension = EditorState.transactionFilter.of(
+  (tr) => {
+    const renumberChanges = computeOrderedListRenumberChanges(tr);
+    if (renumberChanges.length === 0) return tr;
+    return [tr, { changes: renumberChanges, sequential: true }];
+  }
+);
