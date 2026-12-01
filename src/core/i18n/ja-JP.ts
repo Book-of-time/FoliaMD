@@ -423,7 +423,7 @@ export const jaJP: Messages = {
     autoSaveEnabled: "自動保存を有効にする",
     autoSaveDelay: "自動保存の待機時間",
     msUnit: "ミリ秒 (ms)",
-    historySection: "ローカル履歴（ノート庫を汚しません）",
+    historySection: "ローカル履歴",
     historyEnabled: "ローカル履歴を有効にする",
     historyInterval: "自動スナップショット間隔",
     historyIntervalUnit: "分（Ctrl+S で即時記録）",

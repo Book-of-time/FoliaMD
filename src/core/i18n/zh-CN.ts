@@ -421,7 +421,7 @@ export const zhCN = {
     autoSaveEnabled: "开启自动保存",
     autoSaveDelay: "自动保存延迟",
     msUnit: "毫秒 (ms)",
-    historySection: "本地版本历史（不写入笔记库）",
+    historySection: "本地版本历史",
     historyEnabled: "开启本地版本历史",
     historyInterval: "自动快照间隔",
     historyIntervalUnit: "分钟（Ctrl+S 手动保存会立即记录）",

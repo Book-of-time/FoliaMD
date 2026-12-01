@@ -423,7 +423,7 @@ export const enUS: Messages = {
     autoSaveEnabled: "Enable Auto-Save",
     autoSaveDelay: "Auto-Save Delay",
     msUnit: "ms",
-    historySection: "Local Version History (Zero Vault Pollution)",
+    historySection: "Local Version History",
     historyEnabled: "Enable Local Version History",
     historyInterval: "Auto Snapshot Interval",
     historyIntervalUnit: "min (Ctrl+S always saves immediately)",

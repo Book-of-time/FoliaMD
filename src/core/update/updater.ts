@@ -1,4 +1,6 @@
-export const APP_VERSION = "0.1.4";
+import { version as PKG_VERSION } from "../../../package.json";
+
+export const APP_VERSION = PKG_VERSION;
 export const APP_AUTHOR = "harry";
 export const APP_AUTHOR_URL = "https://mianao.info";
 export const APP_LICENSE = "GPLv3";

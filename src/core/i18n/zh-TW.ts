@@ -423,7 +423,7 @@ export const zhTW: Messages = {
     autoSaveEnabled: "開啟自動儲存",
     autoSaveDelay: "自動儲存延遲",
     msUnit: "毫秒 (ms)",
-    historySection: "本地版本歷史（不寫入筆記庫）",
+    historySection: "本地版本歷史",
     historyEnabled: "開啟本地版本歷史",
     historyInterval: "自動快照間隔",
     historyIntervalUnit: "分鐘（Ctrl+S 手動儲存會立即記錄）",
