@@ -32,7 +32,9 @@ import {
 } from "@/core/markdown/headingFolding";
 import { Text } from "@codemirror/state";
 import {
+  getLanguageDisplayNameForFilename,
   highlightCodeBlock,
+  resolveCodeLanguageByFilename,
   loadCodeLanguage,
   renderHighlightedLines,
   resolveCodeLanguageDescription,
@@ -1038,5 +1040,15 @@ colors:
     expect(tweetCell).toContain(">@harrygg</a>)</strong><br>");
     expect(tweetCell).toContain('href="http://twitter.com/harrygg/status/443788652737335296"');
     expect(tweetCell).toContain(">03/13 00:40:34</a>");
+  });
+
+  it("resolves common source & config filenames to CodeMirror languages", () => {
+    expect(resolveCodeLanguageByFilename("main.c")?.name).toBeTruthy();
+    expect(resolveCodeLanguageByFilename("script.py")?.name).toMatch(/python/i);
+    expect(resolveCodeLanguageByFilename("config.yaml")?.name).toMatch(/yaml/i);
+    expect(resolveCodeLanguageByFilename("app.js")?.name).toMatch(/javascript/i);
+    expect(resolveCodeLanguageByFilename("Makefile")?.name).toMatch(/makefile/i);
+    expect(getLanguageDisplayNameForFilename("notes.txt")).toBe("TXT");
+    expect(getLanguageDisplayNameForFilename("README")).toBe("TEXT");
   });
 });

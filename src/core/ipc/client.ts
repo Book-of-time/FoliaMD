@@ -387,6 +387,17 @@ export const ipc = {
       title,
       filters: [
         { name: "Markdown / 文本", extensions: ["md", "markdown", "mdown", "mkd", "txt"] },
+        {
+          name: "代码 / 配置文件",
+          extensions: [
+            "c", "h", "cpp", "cc", "cxx", "hpp",
+            "py", "js", "mjs", "cjs", "ts", "tsx", "jsx", "vue",
+            "json", "jsonc", "yaml", "yml", "toml", "xml", "ini", "conf", "env",
+            "css", "scss", "less", "sql",
+            "sh", "bash", "zsh", "ps1", "bat", "cmd",
+            "rs", "go", "java", "kt", "swift", "rb", "php", "lua", "cs", "r", "log",
+          ],
+        },
         { name: "HTML / 图片 / PDF", extensions: ["html", "htm", "png", "jpg", "jpeg", "webp", "svg", "gif", "pdf"] },
         { name: "所有文件", extensions: ["*"] },
       ],

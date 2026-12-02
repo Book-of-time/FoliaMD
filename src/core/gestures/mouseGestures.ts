@@ -76,6 +76,10 @@ export class MouseGestureController {
   private active = false;
   private triggered = false;
   private suppressContextMenuOnce = false;
+  private suppressedContextMenuOnDown = false;
+  private allowSyntheticContextMenu = false;
+  private lastPlainRightClickAt = 0;
+  private suppressTimer: ReturnType<typeof setTimeout> | null = null;
   private startX = 0;
   private startY = 0;
   private lastX = 0;
@@ -95,6 +99,9 @@ export class MouseGestureController {
     window.addEventListener("mousemove", this.handleMouseMove, true);
     window.addEventListener("mouseup", this.handleMouseUp, true);
     window.addEventListener("contextmenu", this.handleContextMenu, true);
+    window.addEventListener("blur", this.handleBlur);
+    document.addEventListener("visibilitychange", this.handleVisibilityChange);
+    window.addEventListener("keydown", this.handleKeyDown, true);
   }
 
   unmount(): void {
@@ -102,15 +109,59 @@ export class MouseGestureController {
     window.removeEventListener("mousemove", this.handleMouseMove, true);
     window.removeEventListener("mouseup", this.handleMouseUp, true);
     window.removeEventListener("contextmenu", this.handleContextMenu, true);
+    window.removeEventListener("blur", this.handleBlur);
+    document.removeEventListener("visibilitychange", this.handleVisibilityChange);
+    window.removeEventListener("keydown", this.handleKeyDown, true);
+    if (this.suppressTimer) {
+      clearTimeout(this.suppressTimer);
+      this.suppressTimer = null;
+    }
+    this.cancelGesture();
+  }
+
+  private cancelGesture(): void {
+    this.active = false;
+    this.triggered = false;
+    this.suppressedContextMenuOnDown = false;
+    this.sequence = "";
+    this.points = [];
     this.cleanupOverlay();
   }
 
+  private handleBlur = () => {
+    if (this.active) this.cancelGesture();
+  };
+
+  private handleVisibilityChange = () => {
+    if (document.hidden && this.active) this.cancelGesture();
+  };
+
+  private handleKeyDown = (e: KeyboardEvent) => {
+    if (this.active && e.key === "Escape") {
+      this.cancelGesture();
+    }
+  };
+
   private handleMouseDown = (e: MouseEvent) => {
+    // Any non-right click immediately clears any stale gesture state
+    if (this.active && e.button !== 2) {
+      this.cancelGesture();
+      return;
+    }
     // Do not intercept while user is recording a gesture inside settings modal
     if ((e.target as HTMLElement | null)?.closest("[data-gesture-recorder]")) return;
     if (!this.options.isEnabled() || e.button !== 2) return;
+
+    // On macOS (where contextmenu fires on mousedown), a quick second right-click
+    // passes straight through so the native WKWebView context menu can still open.
+    if (Date.now() - this.lastPlainRightClickAt < 500) {
+      this.lastPlainRightClickAt = 0;
+      return;
+    }
+
     this.active = true;
     this.triggered = false;
+    this.suppressedContextMenuOnDown = false;
     this.startX = e.clientX;
     this.startY = e.clientY;
     this.lastX = e.clientX;
@@ -121,6 +172,15 @@ export class MouseGestureController {
 
   private handleMouseMove = (e: MouseEvent) => {
     if (!this.active) return;
+
+    // Failsafe: if the right mouse button is no longer held (e.g. mouseup was
+    // swallowed by macOS native menu, window blur, or releasing outside viewport),
+    // immediately cancel so the gesture trail can never get stuck.
+    if (typeof e.buttons === "number" && (e.buttons & 2) === 0) {
+      this.cancelGesture();
+      return;
+    }
+
     const dxTotal = e.clientX - this.startX;
     const dyTotal = e.clientY - this.startY;
 
@@ -148,31 +208,79 @@ export class MouseGestureController {
 
   private handleMouseUp = (e: MouseEvent) => {
     if (!this.active || e.button !== 2) return;
-    this.active = false;
 
-    if (this.triggered) {
+    const wasTriggered = this.triggered;
+    const wasSuppressedOnDown = this.suppressedContextMenuOnDown;
+    const seq = this.sequence;
+
+    this.cancelGesture();
+
+    if (wasTriggered) {
+      this.lastPlainRightClickAt = 0;
       this.suppressContextMenuOnce = true;
-      setTimeout(() => {
+      if (this.suppressTimer) clearTimeout(this.suppressTimer);
+      this.suppressTimer = setTimeout(() => {
         this.suppressContextMenuOnce = false;
-      }, 80);
+        this.suppressTimer = null;
+      }, 120);
 
       const matched = this.options
         .getGestures()
-        .find((g) => g.sequence.toUpperCase() === this.sequence);
+        .find((g) => g.sequence.toUpperCase() === seq);
       if (matched) {
         this.options.onAction(matched.action);
       }
+    } else if (wasSuppressedOnDown) {
+      // macOS plain right-click (no drag): record timestamp so a quick second right-click
+      // can open the native menu, and re-dispatch a synthetic contextmenu event so custom
+      // Vue context menus (file tree, tabs, etc.) still open on the very first click.
+      this.lastPlainRightClickAt = Date.now();
+      const target = e.target as EventTarget | null;
+      if (target && typeof target.dispatchEvent === "function") {
+        this.allowSyntheticContextMenu = true;
+        try {
+          target.dispatchEvent(
+            new MouseEvent("contextmenu", {
+              bubbles: true,
+              cancelable: true,
+              view: window,
+              clientX: e.clientX,
+              clientY: e.clientY,
+              screenX: e.screenX,
+              screenY: e.screenY,
+              button: 2,
+              buttons: 0,
+            })
+          );
+        } finally {
+          this.allowSyntheticContextMenu = false;
+        }
+      }
     }
-
-    this.triggered = false;
-    this.cleanupOverlay();
   };
 
   private handleContextMenu = (e: MouseEvent) => {
+    if (this.allowSyntheticContextMenu) return;
+
+    // On macOS, contextmenu fires on mousedown (while this.active is true).
+    // Suppress it while dragging so the native menu doesn't hijack mouse capture
+    // and swallow the subsequent mouseup event.
+    if (this.active) {
+      this.suppressedContextMenuOnDown = true;
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+
+    // On Windows/Linux, contextmenu fires right after mouseup.
     if (this.suppressContextMenuOnce) {
       e.preventDefault();
       e.stopPropagation();
       this.suppressContextMenuOnce = false;
+      if (this.suppressTimer) {
+        clearTimeout(this.suppressTimer);
+        this.suppressTimer = null;
+      }
     }
   };
 

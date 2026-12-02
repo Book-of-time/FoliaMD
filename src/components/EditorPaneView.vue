@@ -41,6 +41,7 @@ import OutlinePanel from "./OutlinePanel.vue";
 import AttachmentBar from "./AttachmentBar.vue";
 import { toAssetUrl, ipc, isTauriRuntime } from "@/core/ipc/client";
 import type { HeadingItem } from "@/core/markdown/outline";
+import { getLanguageDisplayNameForFilename } from "@/core/markdown/codeHighlighter";
 import { listUniqueRemoteImageUrls } from "@/core/markdown/remoteImages";
 import { tabDragState, resetTabDragState } from "@/core/ui/tabDrag";
 import { useTabsStore, type EditorPane, type OpenTab } from "@/stores/tabs";
@@ -826,6 +827,25 @@ defineExpose({ scrollTop, scrollBottom, openFindBar });
           </button>
         </template>
 
+        <template v-else-if="activeTab && activeTab.kind === 'other'">
+          <button
+            class="tb-btn"
+            :class="{ active: settings.state.showMinimap }"
+            @click="settings.state.showMinimap = !settings.state.showMinimap"
+            :data-tip="t('editor.minimapTip')"
+          >
+            <MapIcon :size="15" />
+          </button>
+          <button
+            v-if="!activeTab.isVirtual"
+            class="tb-btn"
+            @click="tabsStore.openHistoryModal(activeTab.id)"
+            :data-tip="t('editor.historyTip')"
+          >
+            <HistoryIcon :size="15" />
+          </button>
+        </template>
+
         <div class="tb-sep" />
         <button
           class="tb-btn"
@@ -1140,6 +1160,7 @@ defineExpose({ scrollTop, scrollBottom, openFindBar });
             }}
           </template>
           <template v-else-if="activeTab.kind === 'terminal'">{{ t("editor.statusTerminal") }}</template>
+          <template v-else-if="activeTab.kind === 'other'">{{ getLanguageDisplayNameForFilename(activeTab.name) }}</template>
           <template v-else>{{ activeTab.kind.toUpperCase() }}</template>
         </span>
         <template v-if="activeTab.kind !== 'terminal'">
@@ -1151,7 +1172,7 @@ defineExpose({ scrollTop, scrollBottom, openFindBar });
         </template>
       </div>
       <div class="status-right">
-        <template v-if="activeTab.kind === 'markdown' || activeTab.kind === 'html'">
+        <template v-if="activeTab.kind === 'markdown' || activeTab.kind === 'html' || activeTab.kind === 'other'">
           <span>{{ t("editor.statusLineCol", { line: cursorInfo.line, col: cursorInfo.col }) }}</span>
           <span v-if="activeTab.kind === 'markdown'">{{ t("editor.statusWords", { count: cursorInfo.words }) }}</span>
           <span>{{ activeTab.encoding }}{{ activeTab.hasBom ? " BOM" : "" }}</span>

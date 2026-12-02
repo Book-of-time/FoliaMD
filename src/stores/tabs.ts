@@ -406,11 +406,13 @@ export const useTabsStore = defineStore("tabs", () => {
           ? options?.editMode === "source"
             ? "source"
             : "live"
-          : isLarge
+          : kind === "other"
             ? "source"
-            : options?.editMode === "live" || options?.editMode === "source"
-              ? options.editMode
-              : settings.state.defaultEditMode;
+            : isLarge
+              ? "source"
+              : options?.editMode === "live" || options?.editMode === "source"
+                ? options.editMode
+                : settings.state.defaultEditMode;
 
       // Register standalone file directory BEFORE mounting editor so local relative images load on first paint
       if (isExternal) {

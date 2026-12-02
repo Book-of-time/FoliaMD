@@ -259,6 +259,97 @@ export function resolveCodeLanguageForMarkdown(info: string): Language | Languag
   return desc;
 }
 
+const SPECIAL_FILENAME_LANG_MAP: Record<string, string> = {
+  makefile: "makefile",
+  gnumakefile: "makefile",
+  dockerfile: "dockerfile",
+  "cmakelists.txt": "cmake",
+  ".env": "ini",
+  ".env.local": "ini",
+  ".env.example": "ini",
+  ".gitignore": "shell",
+  ".dockerignore": "shell",
+  ".editorconfig": "ini",
+  ".bashrc": "shell",
+  ".zshrc": "shell",
+  ".profile": "shell",
+  ".npmrc": "ini",
+  "cargo.lock": "toml",
+  "go.mod": "go",
+  "go.sum": "go",
+};
+
+/**
+ * Resolve a CodeMirror LanguageDescription from a file name or path
+ * (e.g. `main.c`, `app.py`, `config.yaml`, `Makefile`, `script.ps1`).
+ */
+export function resolveCodeLanguageByFilename(fileName: string): LanguageDescription | null {
+  const baseName = fileName.replace(/\\/g, "/").split("/").pop()?.trim() ?? "";
+  if (!baseName) return null;
+
+  const lower = baseName.toLowerCase();
+  const special = SPECIAL_FILENAME_LANG_MAP[lower];
+  if (special) {
+    return resolveCodeLanguageDescription(special);
+  }
+
+  const byFilename = LanguageDescription.matchFilename(ALL_CODE_LANGUAGES, baseName);
+  if (byFilename) return byFilename;
+
+  const dotIdx = baseName.lastIndexOf(".");
+  if (dotIdx > 0 && dotIdx < baseName.length - 1) {
+    const ext = baseName.slice(dotIdx + 1).toLowerCase();
+    return resolveCodeLanguageDescription(ext);
+  }
+  return null;
+}
+
+/**
+ * Friendly display label for the status bar (e.g. "Python", "C++", "YAML", "TXT").
+ */
+export function getLanguageDisplayNameForFilename(fileName: string): string {
+  const desc = resolveCodeLanguageByFilename(fileName);
+  if (desc) return desc.name;
+  const baseName = fileName.replace(/\\/g, "/").split("/").pop()?.trim() ?? "";
+  const dotIdx = baseName.lastIndexOf(".");
+  if (dotIdx > 0 && dotIdx < baseName.length - 1) {
+    return baseName.slice(dotIdx + 1).toUpperCase();
+  }
+  return "TEXT";
+}
+
+/**
+ * Lazily load and cache the CodeMirror LanguageSupport for a source/config file.
+ */
+export async function loadCodeLanguageForFilename(fileName: string): Promise<LanguageSupport | null> {
+  const desc = resolveCodeLanguageByFilename(fileName);
+  if (!desc) return null;
+  if (desc.support) {
+    loadedLangCache.set(desc.name, desc.support);
+    return desc.support;
+  }
+  if (loadedLangCache.has(desc.name)) {
+    return loadedLangCache.get(desc.name) ?? null;
+  }
+  let inflight = inflightLangLoads.get(desc.name);
+  if (!inflight) {
+    inflight = desc
+      .load()
+      .then((support) => {
+        loadedLangCache.set(desc.name, support);
+        inflightLangLoads.delete(desc.name);
+        return support;
+      })
+      .catch(() => {
+        loadedLangCache.set(desc.name, null);
+        inflightLangLoads.delete(desc.name);
+        return null;
+      });
+    inflightLangLoads.set(desc.name, inflight);
+  }
+  return inflight;
+}
+
 export const foliaCodeHighlighter = tagHighlighter([
   {
     tag: [tags.comment, tags.lineComment, tags.blockComment, tags.docComment],

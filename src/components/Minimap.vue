@@ -30,6 +30,16 @@ const MAX_COLS = Math.floor((MINIMAP_WIDTH - PAD_X * 2) / CHAR_STEP);
 let resizeObserver: ResizeObserver | null = null;
 let dragGrabOffsetRatio = 0.5;
 let rafId: number | null = null;
+let cachedContentRef = "";
+let cachedLines: string[] = [""];
+
+function getCachedLines(): string[] {
+  if (props.content !== cachedContentRef) {
+    cachedContentRef = props.content;
+    cachedLines = props.content.split("\n");
+  }
+  return cachedLines;
+}
 
 interface TokenRun {
   text: string;
@@ -189,7 +199,7 @@ function drawMinimap() {
     muted: styles.getPropertyValue("--text-muted").trim() || "#94a3b8",
   };
 
-  const lines = props.content.split("\n");
+  const lines = getCachedLines();
   const { startYOffset, sliderTop, sliderH } = getLayoutMetrics(lines.length, height);
 
   // Track fenced code blocks accurately up to visible range

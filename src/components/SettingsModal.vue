@@ -376,10 +376,15 @@ function startGesturePadDown(index: number, e: MouseEvent) {
   gestureLastY = e.clientY;
   window.addEventListener("mousemove", onGesturePadMove, true);
   window.addEventListener("mouseup", onGesturePadUp, true);
+  window.addEventListener("blur", onGesturePadUp);
 }
 
 function onGesturePadMove(e: MouseEvent) {
   if (!gestureDragActive) return;
+  if (typeof e.buttons === "number" && e.buttons === 0) {
+    onGesturePadUp();
+    return;
+  }
   const dx = e.clientX - gestureLastX;
   const dy = e.clientY - gestureLastY;
   if (Math.hypot(dx, dy) >= 20) {
@@ -397,6 +402,7 @@ function onGesturePadUp() {
   gestureDragActive = false;
   window.removeEventListener("mousemove", onGesturePadMove, true);
   window.removeEventListener("mouseup", onGesturePadUp, true);
+  window.removeEventListener("blur", onGesturePadUp);
 
   if (recordingGestureIdx.value !== null && gestureDraftSeq.value.length > 0) {
     settings.updateGesture(recordingGestureIdx.value, { sequence: gestureDraftSeq.value });

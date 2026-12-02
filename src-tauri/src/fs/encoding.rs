@@ -68,8 +68,12 @@ pub fn decode_bytes(bytes: &[u8]) -> DecodedText {
     } else if std::str::from_utf8(bytes).is_ok() {
         (encoding_rs::UTF_8, false, bytes)
     } else {
+        // Sample at most the first 64 KB for charset detection — scanning multi-MB files
+        // byte-by-byte through chardetng is unnecessary and very slow in debug builds.
+        const DETECT_SAMPLE_BYTES: usize = 64 * 1024;
+        let sample_len = bytes.len().min(DETECT_SAMPLE_BYTES);
         let mut detector = EncodingDetector::new();
-        detector.feed(bytes, true);
+        detector.feed(&bytes[..sample_len], bytes.len() <= sample_len);
         let guessed = detector.guess(None, true);
         (guessed, false, bytes)
     };
@@ -77,7 +81,11 @@ pub fn decode_bytes(bytes: &[u8]) -> DecodedText {
     let (cow, _, _) = encoding.decode(slice);
     let raw_text = cow.into_owned();
     let line_ending = detect_line_ending(&raw_text);
-    let normalized = raw_text.replace("\r\n", "\n");
+    let normalized = if raw_text.contains("\r\n") {
+        raw_text.replace("\r\n", "\n")
+    } else {
+        raw_text
+    };
 
     DecodedText {
         content: normalized,

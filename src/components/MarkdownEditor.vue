@@ -38,7 +38,10 @@ import {
   getFoldedHeadingLines,
   toggleHeadingFold,
 } from "@/core/markdown/headingFolding";
-import { resolveCodeLanguageForMarkdown } from "@/core/markdown/codeHighlighter";
+import {
+  loadCodeLanguageForFilename,
+  resolveCodeLanguageForMarkdown,
+} from "@/core/markdown/codeHighlighter";
 import {
   findWikilinkFile,
   isWikilinkTargetValid,
@@ -134,6 +137,7 @@ const foliaHighlightStyle = HighlightStyle.define([
 const lineNumbersComp = new Compartment();
 const wordWrapComp = new Compartment();
 const livePreviewComp = new Compartment();
+const langComp = new Compartment();
 
 function buildLivePreviewExt() {
   if (props.tab.kind !== "markdown") return [];
@@ -246,14 +250,59 @@ function insertTextAtCursor(snippet: string) {
 
 defineExpose({ scrollToLine, scrollToTop, scrollToBottom, insertTextAtCursor, openFindBar });
 
-function emitMetrics(state: EditorState) {
+let cachedWordCount = 0;
+let cachedWordDocLen = -1;
+
+/**
+ * Zero-allocation word counter over CodeMirror Text chunks (counts CJK ideographs + Latin/numeric words)
+ * without allocating a full-document string or million-element regex match arrays.
+ */
+function countWordsFast(doc: EditorState["doc"]): number {
+  let words = 0;
+  let inLatinWord = false;
+  const iter = doc.iter();
+  while (!iter.done) {
+    iter.next();
+    const chunk = iter.value;
+    for (let i = 0; i < chunk.length; i++) {
+      const code = chunk.charCodeAt(i);
+      if (code >= 0x4e00 && code <= 0x9fa5) {
+        words++;
+        inLatinWord = false;
+      } else if (
+        (code >= 48 && code <= 57) ||
+        (code >= 65 && code <= 90) ||
+        (code >= 97 && code <= 122) ||
+        code === 95
+      ) {
+        if (!inLatinWord) {
+          words++;
+          inLatinWord = true;
+        }
+      } else {
+        inLatinWord = false;
+      }
+    }
+  }
+  return words;
+}
+
+function emitMetrics(state: EditorState, recomputeWords = false) {
   const pos = state.selection.main.head;
   const line = state.doc.lineAt(pos);
   activeLine.value = line.number;
-  const text = state.doc.toString();
-  const cjk = (text.match(/[\u4e00-\u9fa5]/g) || []).length;
-  const latin = (text.replace(/[\u4e00-\u9fa5]/g, " ").match(/\b\w+\b/g) || []).length;
-  emit("cursor-change", { line: line.number, col: pos - line.from + 1, words: cjk + latin, chars: text.length });
+  const docLen = state.doc.length;
+  if (recomputeWords || cachedWordDocLen !== docLen) {
+    cachedWordDocLen = docLen;
+    // Skip synchronous full-doc word scan on huge (>2 MB) files to keep opening & typing instant
+    cachedWordCount = docLen > 2 * 1024 * 1024 ? 0 : countWordsFast(state.doc);
+  }
+  emit("cursor-change", {
+    line: line.number,
+    col: pos - line.from + 1,
+    words: cachedWordCount,
+    chars: docLen,
+  });
 }
 
 function updateStickyHeadings() {
@@ -567,10 +616,18 @@ function mountEditor() {
   });
 
   const isMarkdown = props.tab.kind === "markdown";
-  const langExt =
+  const isPlainTxt = /\.txt$/i.test(props.tab.name);
+  const isLarge = props.tab.isLarge;
+  const isHuge = props.tab.sizeBytes >= 2 * 1024 * 1024;
+  const enableMarkdownFeatures = isMarkdown && !isPlainTxt && !isLarge;
+  const initialLangExt =
     props.tab.kind === "html"
-      ? htmlLanguage()
-      : markdown({ base: markdownLanguage, codeLanguages: resolveCodeLanguageForMarkdown });
+      ? isHuge
+        ? []
+        : htmlLanguage()
+      : enableMarkdownFeatures
+        ? markdown({ base: markdownLanguage, codeLanguages: resolveCodeLanguageForMarkdown })
+        : [];
 
   const state = EditorState.create({
     doc: props.tab.content,
@@ -586,12 +643,14 @@ function mountEditor() {
       EditorView.clickAddsSelectionRange.of((e) => e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey),
       highlightActiveLine(),
       highlightActiveLineGutter(),
-      highlightSelectionMatches(),
+      ...(isLarge ? [] : [highlightSelectionMatches()]),
       search(),
       bracketMatching(),
       syntaxHighlighting(foliaHighlightStyle),
-      langExt,
-      ...(isMarkdown ? [autocompletion({ override: [completionSource], activateOnTyping: true })] : []),
+      langComp.of(initialLangExt),
+      ...(enableMarkdownFeatures
+        ? [autocompletion({ override: [completionSource], activateOnTyping: true })]
+        : []),
       keymap.of([
         {
           key: "F3",
@@ -630,7 +689,7 @@ function mountEditor() {
         ...historyKeymap,
       ]),
       livePreviewComp.of(buildLivePreviewExt()),
-      ...(isMarkdown
+      ...(enableMarkdownFeatures
         ? [
             createMarkdownHeadingFoldExtension(),
             markdownAutoSurroundExtension,
@@ -639,46 +698,57 @@ function mountEditor() {
           ]
         : []),
       EditorView.domEventHandlers({
-        paste: (e) => (isMarkdown ? handleDomPaste(e) : false),
-        drop: (e) => (isMarkdown ? handleDomDrop(e) : false),
+        paste: (e) => (enableMarkdownFeatures ? handleDomPaste(e) : false),
+        drop: (e) => (enableMarkdownFeatures ? handleDomDrop(e) : false),
       }),
       EditorView.updateListener.of((update) => {
         if (update.docChanged && !suppressDocChange) {
           const text = update.state.doc.toString();
           tabsStore.updateTabContent(props.tab.id, text);
-          if (isMarkdown) {
+          if (enableMarkdownFeatures) {
             const nextOutline = extractOutline(text);
             docHeadings.value = nextOutline;
             emit("outline-change", nextOutline);
             updateStickyHeadings();
           }
         }
-        const foldChanged = update.transactions.some((tr) =>
-          tr.effects.some((e) => e.is(foldEffect) || e.is(unfoldEffect))
-        );
-        if (foldChanged || update.docChanged) {
-          foldedHeadingLines.value = getFoldedHeadingLines(update.state);
-          if (foldChanged) {
-            requestAnimationFrame(() => updateScrollMetrics());
+        if (enableMarkdownFeatures) {
+          const foldChanged = update.transactions.some((tr) =>
+            tr.effects.some((e) => e.is(foldEffect) || e.is(unfoldEffect))
+          );
+          if (foldChanged || update.docChanged) {
+            foldedHeadingLines.value = getFoldedHeadingLines(update.state);
+            if (foldChanged) {
+              requestAnimationFrame(() => updateScrollMetrics());
+            }
           }
         }
         if (findBarOpen.value && (update.docChanged || update.selectionSet)) {
           recomputeFindCounts(buildCurrentSearchQuery());
         }
-        if (update.docChanged || update.selectionSet) emitMetrics(update.state);
+        if (update.docChanged || update.selectionSet) emitMetrics(update.state, update.docChanged);
       }),
     ],
   });
 
   view = new EditorView({ state, parent: hostRef.value });
   view.scrollDOM.addEventListener("scroll", updateScrollMetrics, { passive: true });
-  const initialOutline = extractOutline(props.tab.content);
+  const initialOutline = enableMarkdownFeatures ? extractOutline(props.tab.content) : [];
   docHeadings.value = initialOutline;
   emit("outline-change", initialOutline);
-  foldedHeadingLines.value = getFoldedHeadingLines(view.state);
-  emitMetrics(view.state);
+  foldedHeadingLines.value = enableMarkdownFeatures ? getFoldedHeadingLines(view.state) : new Set();
+  emitMetrics(view.state, true);
   updateScrollMetrics();
   if (props.tab.jumpToLine) scrollToLine(props.tab.jumpToLine);
+
+  if (props.tab.kind === "other" && !isHuge) {
+    const targetView = view;
+    void loadCodeLanguageForFilename(props.tab.name).then((support) => {
+      if (support && view === targetView) {
+        targetView.dispatch({ effects: langComp.reconfigure(support) });
+      }
+    });
+  }
 }
 
 onMounted(() => mountEditor());
@@ -698,7 +768,9 @@ watch(() => props.tab.content, (newVal) => {
   const cursor = Math.min(view.state.selection.main.head, newVal.length);
   view.dispatch({ changes: { from: 0, to: cur.length, insert: newVal }, selection: { anchor: cursor } });
   suppressDocChange = false;
-  const nextOutline = extractOutline(newVal);
+  const allowOutline =
+    props.tab.kind === "markdown" && !props.tab.isLarge && !/\.txt$/i.test(props.tab.name);
+  const nextOutline = allowOutline ? extractOutline(newVal) : [];
   docHeadings.value = nextOutline;
   emit("outline-change", nextOutline);
   updateStickyHeadings();
