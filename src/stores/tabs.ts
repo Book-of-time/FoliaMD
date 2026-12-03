@@ -11,10 +11,20 @@ import {
   type RecoveryDraft,
 } from "@/core/ipc/client";
 import { destroyTerminalInstance } from "@/core/terminal/terminalRegistry";
-import { listUniqueRemoteImageUrls, replaceRemoteImageUrls } from "@/core/markdown/remoteImages";
+import {
+  listUniqueRemoteImageUrls,
+  mapRemoteImageUrlsToLines,
+  replaceRemoteImageUrls,
+} from "@/core/markdown/remoteImages";
 import { t } from "@/core/i18n";
 import { useSettingsStore } from "./settings";
 import { useWorkspaceStore } from "./workspace";
+
+export interface FailedRemoteImage {
+  url: string;
+  reason: string;
+  lines: number[];
+}
 
 export interface OpenTab {
   id: string;
@@ -49,6 +59,9 @@ export interface OpenTab {
   };
   jumpToLine: number | null;
   jumpNonce: number;
+  scrollTop?: number;
+  cursorPos?: number;
+  remoteImageFailures?: FailedRemoteImage[];
 }
 
 export interface EditorPane {
@@ -993,6 +1006,7 @@ export const useTabsStore = defineStore("tabs", () => {
     const wsRoot = ws?.rootPath ?? tab.path.replace(/[\\/][^\\/]+$/, "");
 
     const urlToLocal = new Map<string, string>();
+    const failedReasons = new Map<string, string>();
     let failedCount = 0;
 
     try {
@@ -1010,6 +1024,7 @@ export const useTabsStore = defineStore("tabs", () => {
               strategy: settings.state.imageSaveStrategy,
               customDir: settings.state.imageSubfolderName,
               customAbsPath: settings.state.imageCustomAbsPath || null,
+              groupByNote: settings.state.imageGroupByNote,
             });
             urlToLocal.set(url, saved.relativePath);
             failedSet!.delete(url);
@@ -1017,14 +1032,15 @@ export const useTabsStore = defineStore("tabs", () => {
             console.warn("[Folia] remote image download failed:", url, err);
             failedCount++;
             failedSet!.add(url);
+            failedReasons.set(url, parseIpcError(err).message || "下载失败");
           }
         }
       };
 
       await Promise.all(Array.from({ length: concurrency }, () => worker()));
 
+      const latestTab = findTabById(tabId);
       if (urlToLocal.size > 0) {
-        const latestTab = findTabById(tabId);
         if (latestTab) {
           const { content: nextContent, replacedCount } = replaceRemoteImageUrls(
             latestTab.content,
@@ -1038,6 +1054,24 @@ export const useTabsStore = defineStore("tabs", () => {
           }
         }
         if (ws) void wsStore.refreshWorkspace(ws.id);
+      }
+
+      if (latestTab) {
+        if (failedReasons.size > 0) {
+          const lineMap = mapRemoteImageUrlsToLines(latestTab.content);
+          const failures: FailedRemoteImage[] = [];
+          for (const [url, reason] of failedReasons.entries()) {
+            failures.push({
+              url,
+              reason,
+              lines: lineMap.get(url) ?? [1],
+            });
+          }
+          failures.sort((a, b) => (a.lines[0] ?? 0) - (b.lines[0] ?? 0));
+          latestTab.remoteImageFailures = failures;
+        } else {
+          latestTab.remoteImageFailures = [];
+        }
       }
 
       const done = urlToLocal.size;
@@ -1055,6 +1089,11 @@ export const useTabsStore = defineStore("tabs", () => {
       cleaned.delete(tab.id);
       downloadingImagesTabIds.value = cleaned;
     }
+  }
+
+  function dismissRemoteImageFailures(tabId: string) {
+    const tab = findTabById(tabId);
+    if (tab) tab.remoteImageFailures = [];
   }
 
   function closeDiff() {
@@ -1555,6 +1594,7 @@ export const useTabsStore = defineStore("tabs", () => {
     closeHistoryModal,
     restoreTabFromHistory,
     localizeRemoteImagesInTab,
+    dismissRemoteImageFailures,
     showToast,
     getDisplayTabTitle,
     clearSplitSelection,

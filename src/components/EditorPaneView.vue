@@ -33,6 +33,8 @@ import {
   Check,
   Terminal as TerminalIcon,
   ImageDown,
+  Copy,
+  RotateCw,
 } from "lucide-vue-next";
 import MarkdownEditor from "./MarkdownEditor.vue";
 import MarkdownPreviewPane from "./MarkdownPreviewPane.vue";
@@ -131,13 +133,33 @@ const isDownloadingRemoteImages = computed(() =>
   activeTab.value ? tabsStore.downloadingImagesTabIds.has(activeTab.value.id) : false
 );
 
+const failedImgBannerExpanded = ref(true);
+
 function handleDownloadRemoteImages() {
   if (!activeTab.value || isDownloadingRemoteImages.value) return;
+  failedImgBannerExpanded.value = true;
   void tabsStore.localizeRemoteImagesInTab(activeTab.value.id, {
     forceRetry: true,
     saveAfter: false,
     silentIfNone: false,
   });
+}
+
+function jumpToFailedImageLine(line: number) {
+  editorRef.value?.scrollToLine(line);
+}
+
+async function copyFailedImageUrl(url: string) {
+  try {
+    await navigator.clipboard.writeText(url);
+    tabsStore.showToast(t("editor.remoteImgCopied"), 1800);
+  } catch {
+    // ignore clipboard error
+  }
+}
+
+function openFailedImageUrl(url: string) {
+  void ipc.openExternalUrl(url).catch(() => window.open(url, "_blank"));
 }
 
 const isDarkAppearance = computed(() => {
@@ -962,6 +984,77 @@ defineExpose({ scrollTop, scrollBottom, openFindBar });
       </div>
     </div>
 
+    <!-- Failed Remote Image Downloads Banner (click any line badge to locate immediately) -->
+    <div
+      v-if="activeTab?.remoteImageFailures && activeTab.remoteImageFailures.length > 0"
+      class="remote-img-fail-banner"
+    >
+      <div class="rif-header">
+        <div class="rif-title">
+          <AlertTriangle :size="14" />
+          <span>{{ t("editor.remoteImgFailBannerTitle", { count: activeTab.remoteImageFailures.length }) }}</span>
+        </div>
+        <div class="rif-actions">
+          <button
+            class="c-btn primary"
+            :disabled="isDownloadingRemoteImages"
+            @click="handleDownloadRemoteImages"
+          >
+            <RotateCw :size="12" :class="{ spin: isDownloadingRemoteImages }" />
+            {{ t("editor.remoteImgRetryAll") }}
+          </button>
+          <button class="c-btn" @click="failedImgBannerExpanded = !failedImgBannerExpanded">
+            {{ failedImgBannerExpanded ? t("editor.remoteImgHideList") : t("editor.remoteImgShowList") }}
+          </button>
+          <button
+            class="rif-close-btn"
+            @click="tabsStore.dismissRemoteImageFailures(activeTab.id)"
+            :title="t('common.close')"
+          >
+            <X :size="14" />
+          </button>
+        </div>
+      </div>
+
+      <div v-if="failedImgBannerExpanded" class="rif-list">
+        <div
+          v-for="(item, idx) in activeTab.remoteImageFailures"
+          :key="`${item.url}-${idx}`"
+          class="rif-row"
+          @click="jumpToFailedImageLine(item.lines[0] ?? 1)"
+        >
+          <div class="rif-line-badges" @click.stop>
+            <button
+              v-for="ln in item.lines"
+              :key="ln"
+              class="rif-line-btn"
+              @click="jumpToFailedImageLine(ln)"
+            >
+              {{ t("editor.remoteImgLineBadge", { line: ln }) }}
+            </button>
+          </div>
+          <span class="rif-url" :title="item.url">{{ item.url }}</span>
+          <span class="rif-reason" :title="item.reason">{{ item.reason }}</span>
+          <div class="rif-row-ops" @click.stop>
+            <button
+              class="rif-icon-btn"
+              @click="copyFailedImageUrl(item.url)"
+              :data-tip="t('editor.remoteImgCopyUrlTip')"
+            >
+              <Copy :size="12" />
+            </button>
+            <button
+              class="rif-icon-btn"
+              @click="openFailedImageUrl(item.url)"
+              :data-tip="t('editor.remoteImgOpenUrlTip')"
+            >
+              <ExternalLink :size="12" />
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- Main Pane Workspace (also acts as pointer drag-to-split target) -->
     <div class="pane-content" :data-pane-body-id="pane.id">
       <!-- Visual drop overlay when dragging a tab onto left/right edge or across panes -->
@@ -993,15 +1086,17 @@ defineExpose({ scrollTop, scrollBottom, openFindBar });
                     : { flex: '1 1 0%' }
                 "
               >
-                <MarkdownEditor
-                  :key="activeTab.id"
-                  ref="editorRef"
-                  :tab="activeTab"
-                  @outline-change="(h) => (headings = h)"
-                  @cursor-change="(c) => (cursorInfo = c)"
-                  @scroll-ratio="(r) => (editorScrollRatio = r)"
-                  @image-lightbox="(p) => emit('image-lightbox', p)"
-                />
+                <KeepAlive :max="12">
+                  <MarkdownEditor
+                    :key="activeTab.id"
+                    ref="editorRef"
+                    :tab="activeTab"
+                    @outline-change="(h) => (headings = h)"
+                    @cursor-change="(c) => (cursorInfo = c)"
+                    @scroll-ratio="(r) => (editorScrollRatio = r)"
+                    @image-lightbox="(p) => emit('image-lightbox', p)"
+                  />
+                </KeepAlive>
               </div>
 
               <template
@@ -1642,6 +1737,127 @@ defineExpose({ scrollTop, scrollBottom, openFindBar });
 .conflict-actions { display: flex; gap: 6px; }
 .c-btn { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: var(--radius-pill); border: 1px solid var(--border-color); background: var(--bg-surface); color: var(--text-primary); font-size: 12px; cursor: pointer; }
 .c-btn.primary { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+.c-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+
+.remote-img-fail-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 12px;
+  background: rgba(217, 119, 6, 0.09);
+  border-bottom: 1px solid rgba(217, 119, 6, 0.3);
+  color: var(--text-primary);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+.rif-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.rif-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.rif-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.rif-close-btn {
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.rif-close-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+.rif-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 156px;
+  overflow-y: auto;
+  padding-top: 2px;
+}
+.rif-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  cursor: pointer;
+  min-width: 0;
+}
+.rif-row:hover { border-color: var(--accent); background: var(--bg-hover); }
+.rif-line-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.rif-line-btn {
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.rif-line-btn:hover { background: var(--accent); color: #ffffff; }
+.rif-url {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-primary);
+}
+.rif-reason {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+.rif-row-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.rif-icon-btn {
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.rif-icon-btn:hover { background: var(--bg-surface); color: var(--accent); }
 
 .pane-content { flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; position: relative; }
 .editor-and-outline { flex: 1; display: flex; min-height: 0; min-width: 0; overflow: hidden; }

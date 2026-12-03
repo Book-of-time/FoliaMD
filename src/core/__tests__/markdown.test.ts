@@ -15,6 +15,7 @@ import {
   splitTableRowCells,
   parseDetailsBlock,
   renderSimpleInlineHtml,
+  formatMissingImageLabel,
 } from "@/core/markdown/livePreview";
 import { buildWordDocument } from "@/core/export/exporter";
 import {
@@ -24,6 +25,7 @@ import {
 import {
   extractRemoteImageRefs,
   listUniqueRemoteImageUrls,
+  mapRemoteImageUrlsToLines,
   replaceRemoteImageUrls,
 } from "@/core/markdown/remoteImages";
 import {
@@ -1050,5 +1052,33 @@ colors:
     expect(resolveCodeLanguageByFilename("Makefile")?.name).toMatch(/makefile/i);
     expect(getLanguageDisplayNameForFilename("notes.txt")).toBe("TXT");
     expect(getLanguageDisplayNameForFilename("README")).toBe("TEXT");
+  });
+
+  it("maps remote image URLs to accurate 1-based line numbers for failed download lookup", () => {
+    const md = [
+      "# Demo",
+      "Intro line",
+      "![a](https://example.com/a.png)",
+      "middle",
+      '<img src="https://example.com/b.jpg" />',
+      "repeat ![a2](https://example.com/a.png)",
+    ].join("\n");
+    const map = mapRemoteImageUrlsToLines(md);
+    expect(map.get("https://example.com/a.png")).toEqual([3, 6]);
+    expect(map.get("https://example.com/b.jpg")).toEqual([5]);
+  });
+
+  it("formats concise missing-image hints with filename and folder instead of raw folia-asset URLs", () => {
+    const sub = formatMissingImageLabel(
+      "images/我的笔记/pic01.png",
+      "http://folia-asset.localhost/D%3A%2FNotes%2Fimages%2Fpic01.png"
+    );
+    expect(sub.text).toBe("缺失图片「pic01.png」（位置：images/我的笔记/）");
+
+    const sameDir = formatMissingImageLabel("cover.jpg", "http://folia-asset.localhost/cover.jpg");
+    expect(sameDir.text).toBe("缺失图片「cover.jpg」（位置：当前文档同级目录）");
+
+    const remote = formatMissingImageLabel("https://cdn.example.com/img/hero.webp", "https://cdn.example.com/img/hero.webp");
+    expect(remote.text).toBe("无法加载网络图片「hero.webp」（cdn.example.com）");
   });
 });

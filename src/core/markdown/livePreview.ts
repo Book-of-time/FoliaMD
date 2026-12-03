@@ -191,12 +191,72 @@ function unobserveWidgetResize(el: HTMLElement) {
   }
 }
 
+/**
+ * Format a clean, concise missing-image message showing the filename and location
+ * instead of dumping a raw encoded `http://folia-asset.localhost/...` URL.
+ */
+export function formatMissingImageLabel(rawSrc: string, resolvedSrc: string): { text: string; tooltip: string } {
+  const cleanRaw = rawSrc.trim().replace(/^<|>$/g, "");
+  let decoded = cleanRaw;
+  try {
+    decoded = decodeURIComponent(cleanRaw);
+  } catch {
+    // keep raw
+  }
+
+  if (/^https?:\/\//i.test(cleanRaw)) {
+    try {
+      const u = new URL(cleanRaw);
+      const segs = u.pathname.split("/").filter(Boolean);
+      const fileName = segs[segs.length - 1] || u.hostname;
+      return {
+        text: `无法加载网络图片「${fileName}」（${u.hostname}）`,
+        tooltip: cleanRaw,
+      };
+    } catch {
+      return {
+        text: `无法加载网络图片：${cleanRaw}`,
+        tooltip: cleanRaw,
+      };
+    }
+  }
+
+  let localPath = decoded;
+  if (!localPath && resolvedSrc) {
+    const stripped = resolvedSrc
+      .replace(/^https?:\/\/folia-asset\.localhost\//i, "")
+      .replace(/^folia-asset:\/\/localhost\//i, "")
+      .split("?")[0];
+    try {
+      localPath = decodeURIComponent(stripped);
+    } catch {
+      localPath = stripped;
+    }
+  }
+
+  const normalized = localPath.replace(/\\/g, "/").replace(/^\.\//, "");
+  const slashIdx = normalized.lastIndexOf("/");
+  if (slashIdx >= 0) {
+    const dir = normalized.slice(0, slashIdx);
+    const file = normalized.slice(slashIdx + 1) || normalized;
+    return {
+      text: `缺失图片「${file}」（位置：${dir}/）`,
+      tooltip: normalized,
+    };
+  }
+  return {
+    text: `缺失图片「${normalized || "未知文件"}」（位置：当前文档同级目录）`,
+    tooltip: normalized || resolvedSrc,
+  };
+}
+
 class ImagePreviewWidget extends WidgetType {
   constructor(
     readonly src: string,
     readonly alt: string,
     readonly onClick?: (src: string, alt: string) => void,
-    readonly widthPx?: number
+    readonly widthPx?: number,
+    readonly rawSrc?: string
   ) {
     super();
   }
@@ -204,7 +264,8 @@ class ImagePreviewWidget extends WidgetType {
     return (
       other.src === this.src &&
       other.alt === this.alt &&
-      other.widthPx === this.widthPx
+      other.widthPx === this.widthPx &&
+      other.rawSrc === this.rawSrc
     );
   }
   toDOM(view: EditorView) {
@@ -226,7 +287,9 @@ class ImagePreviewWidget extends WidgetType {
       wrap.classList.add("is-error");
       const err = document.createElement("span");
       err.className = "folia-md-image-error";
-      err.textContent = `无法加载图片: ${this.alt || this.src}`;
+      const hint = formatMissingImageLabel(this.rawSrc ?? "", this.src);
+      err.textContent = hint.text;
+      err.title = hint.tooltip;
       wrap.innerHTML = "";
       wrap.appendChild(err);
       if (view.dom.isConnected) view.requestMeasure();
@@ -1502,7 +1565,7 @@ function buildLineAndInlineDecorations(
           if (live) {
             const rawUrl = lim[2].replace(/\s+"[^"]*"$/, "");
             const resolved = resolveImageSrc(rawUrl, notePath);
-            const widget = new ImagePreviewWidget(resolved, lim[1], cb.onImageClick);
+            const widget = new ImagePreviewWidget(resolved, lim[1], cb.onImageClick, undefined, rawUrl);
             if (!lineActive && lim[0].trim() === text.trim()) {
               items.push({ from, to, kind: "replace", deco: Decoration.replace({ widget }) });
             } else {
@@ -1521,7 +1584,7 @@ function buildLineAndInlineDecorations(
           if (live) {
             const rawUrl = imgM[2].trim().replace(/\s+"[^"]*"$/, "");
             const resolved = resolveImageSrc(rawUrl, notePath);
-            const widget = new ImagePreviewWidget(resolved, imgM[1], cb.onImageClick);
+            const widget = new ImagePreviewWidget(resolved, imgM[1], cb.onImageClick, undefined, rawUrl);
             if (!lineActive && imgM[0].trim() === text.trim()) {
               items.push({ from, to, kind: "replace", deco: Decoration.replace({ widget }) });
             } else {
@@ -1541,7 +1604,7 @@ function buildLineAndInlineDecorations(
             const targetFile = wim[1].trim();
             const alt = wim[2]?.trim() || targetFile;
             const resolved = resolveImageSrc(targetFile, notePath);
-            const widget = new ImagePreviewWidget(resolved, alt, cb.onImageClick);
+            const widget = new ImagePreviewWidget(resolved, alt, cb.onImageClick, undefined, targetFile);
             if (!lineActive && wim[0].trim() === text.trim()) {
               items.push({ from, to, kind: "replace", deco: Decoration.replace({ widget }) });
             } else {
@@ -1566,7 +1629,7 @@ function buildLineAndInlineDecorations(
           protectedSpans.push({ start: from, end: to });
           if (live) {
             const resolved = resolveImageSrc(srcM[1], notePath);
-            const widget = new ImagePreviewWidget(resolved, altM?.[1] ?? "", cb.onImageClick, widthPx);
+            const widget = new ImagePreviewWidget(resolved, altM?.[1] ?? "", cb.onImageClick, widthPx, srcM[1]);
             if (!lineActive && him[0].trim() === text.trim()) {
               items.push({ from, to, kind: "replace", deco: Decoration.replace({ widget }) });
             } else {

@@ -833,6 +833,23 @@ onBeforeUnmount(() => {
               </div>
             </div>
             <div class="form-row">
+              <span class="row-label">{{ t("settings.imgGroupMode") }}</span>
+              <div class="segmented">
+                <button
+                  :class="{ active: !settings.state.imageGroupByNote }"
+                  @click="settings.state.imageGroupByNote = false"
+                >
+                  {{ t("settings.imgGroupFlat") }}
+                </button>
+                <button
+                  :class="{ active: settings.state.imageGroupByNote }"
+                  @click="settings.state.imageGroupByNote = true"
+                >
+                  {{ t("settings.imgGroupByNote") }}
+                </button>
+              </div>
+            </div>
+            <div class="form-row">
               <span class="row-label">{{ t("settings.remoteImgDefaultMode") }}</span>
               <div class="segmented">
                 <button

@@ -31,6 +31,7 @@ export interface AppSettings extends ThemeSettings {
   imageSaveStrategy: "noteSubfolder" | "sameDir" | "workspaceSubfolder" | "customPath";
   imageSubfolderName: string;
   imageCustomAbsPath: string;
+  imageGroupByNote: boolean;
   remoteImageDownloadMode: "manual" | "auto";
   linkInsertFormat: "markdown" | "wikilink";
   mouseGesturesEnabled: boolean;
@@ -87,6 +88,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   imageSaveStrategy: "noteSubfolder",
   imageSubfolderName: "images",
   imageCustomAbsPath: "",
+  imageGroupByNote: false,
   remoteImageDownloadMode: "manual",
   linkInsertFormat: "markdown",
   mouseGesturesEnabled: true,

@@ -621,6 +621,7 @@ pub fn save_attachment_bytes(
         ext,
         bytes,
         false,
+        false,
     )
 }
 
@@ -635,13 +636,14 @@ pub fn save_attachment_bytes_ext(
     ext: &str,
     bytes: &[u8],
     dedup_by_hash: bool,
+    group_by_note: bool,
 ) -> Result<(PathBuf, String), FoliaError> {
     let canon_note = canonicalize_clean(note_path)?;
     let doc_dir = canon_note
         .parent()
         .ok_or_else(|| FoliaError::InvalidPath(path_to_string(&canon_note)))?;
 
-    let target_dir = match strategy {
+    let base_dir = match strategy {
         "sameDir" => doc_dir.to_path_buf(),
         "workspaceSubfolder" => {
             let sub = if custom_dir.trim().is_empty() {
@@ -671,6 +673,33 @@ pub fn save_attachment_bytes_ext(
             };
             doc_dir.join(sub)
         }
+    };
+
+    let target_dir = if group_by_note || strategy == "noteNameSubfolder" {
+        let note_stem = canon_note
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "note".to_string());
+        let clean_stem: String = note_stem
+            .trim()
+            .chars()
+            .map(|c| {
+                if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                    '-'
+                } else {
+                    c
+                }
+            })
+            .collect();
+        let folder_name = clean_stem.trim_end_matches(['.', ' ']);
+        let folder_name = if folder_name.is_empty() {
+            "note"
+        } else {
+            folder_name
+        };
+        base_dir.join(folder_name)
+    } else {
+        base_dir
     };
 
     fs::create_dir_all(&target_dir)?;

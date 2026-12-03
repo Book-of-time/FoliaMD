@@ -235,6 +235,7 @@ pub fn save_pasted_image(
     strategy: String,
     custom_dir: String,
     custom_abs_path: Option<String>,
+    group_by_note: Option<bool>,
     suggested_name: Option<String>,
     ext: String,
     base64_data: String,
@@ -257,6 +258,7 @@ pub fn save_pasted_image(
         &ext,
         &bytes,
         false,
+        group_by_note.unwrap_or(false),
     )?;
 
     Ok(SaveAssetResult {
@@ -434,6 +436,7 @@ pub async fn download_remote_image(
     strategy: String,
     custom_dir: String,
     custom_abs_path: Option<String>,
+    group_by_note: Option<bool>,
 ) -> Result<SaveAssetResult, FoliaError> {
     let trimmed_url = url.trim().to_string();
     if !(trimmed_url.starts_with("http://") || trimmed_url.starts_with("https://")) {
@@ -512,6 +515,7 @@ pub async fn download_remote_image(
             &resolved_ext,
             &bytes,
             true,
+            group_by_note.unwrap_or(false),
         )?;
 
         Ok(SaveAssetResult {
@@ -532,6 +536,7 @@ pub fn copy_dropped_asset(
     strategy: String,
     custom_dir: String,
     custom_abs_path: Option<String>,
+    group_by_note: Option<bool>,
 ) -> Result<SaveAssetResult, FoliaError> {
     let src = canonicalize_clean(Path::new(&source_path))?;
     let note = canonicalize_clean(Path::new(&note_path))?;
@@ -565,6 +570,7 @@ pub fn copy_dropped_asset(
         &ext,
         &bytes,
         false,
+        group_by_note.unwrap_or(false),
     )?;
 
     Ok(SaveAssetResult {

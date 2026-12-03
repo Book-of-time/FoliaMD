@@ -230,6 +230,46 @@ export function listUniqueRemoteImageUrls(markdown: string): string[] {
   return urls;
 }
 
+/**
+ * Map each remote image URL in a Markdown document to its sorted 1-based line numbers.
+ */
+export function mapRemoteImageUrlsToLines(markdown: string): Map<string, number[]> {
+  const refs = extractRemoteImageRefs(markdown);
+  const result = new Map<string, number[]>();
+  if (refs.length === 0) return result;
+
+  // Precompute line start offsets once for O(log N) binary search per ref
+  const lineStarts: number[] = [0];
+  for (let i = 0; i < markdown.length; i++) {
+    if (markdown.charCodeAt(i) === 10) {
+      lineStarts.push(i + 1);
+    }
+  }
+
+  const offsetToLine = (offset: number): number => {
+    let lo = 0;
+    let hi = lineStarts.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (lineStarts[mid] <= offset) lo = mid + 1;
+      else hi = mid - 1;
+    }
+    return Math.max(1, hi + 1);
+  };
+
+  for (const ref of refs) {
+    const lineNo = offsetToLine(ref.replaceFrom);
+    let arr = result.get(ref.url);
+    if (!arr) {
+      arr = [lineNo];
+      result.set(ref.url, arr);
+    } else if (arr[arr.length - 1] !== lineNo) {
+      arr.push(lineNo);
+    }
+  }
+  return result;
+}
+
 export function replaceRemoteImageUrls(
   markdown: string,
   urlToLocalPath: Map<string, string>

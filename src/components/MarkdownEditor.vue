@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
 import { Compartment, EditorState } from "@codemirror/state";
 import {
   EditorView,
@@ -106,6 +106,9 @@ const findInvalidRegex = ref(false);
 
 let view: EditorView | null = null;
 let suppressDocChange = false;
+let restoringScroll = false;
+let freshMountPending = false;
+let lastKnownScrollTop = 0;
 
 const foliaHighlightStyle = HighlightStyle.define([
   { tag: [tags.heading, tags.heading1, tags.heading2, tags.heading3, tags.heading4, tags.heading5, tags.heading6], color: "var(--md-heading)", fontWeight: "700", textDecoration: "none" },
@@ -289,6 +292,7 @@ function countWordsFast(doc: EditorState["doc"]): number {
 
 function emitMetrics(state: EditorState, recomputeWords = false) {
   const pos = state.selection.main.head;
+  props.tab.cursorPos = pos;
   const line = state.doc.lineAt(pos);
   activeLine.value = line.number;
   const docLen = state.doc.length;
@@ -489,6 +493,10 @@ watch(findReplaceText, () => {
 function updateScrollMetrics() {
   if (!view) return;
   const dom = view.scrollDOM;
+  if (!restoringScroll && dom.isConnected && dom.clientHeight > 0) {
+    lastKnownScrollTop = dom.scrollTop;
+    props.tab.scrollTop = dom.scrollTop;
+  }
   const maxScroll = Math.max(1, dom.scrollHeight - dom.clientHeight);
   scrollRatio.value = Math.max(0, Math.min(1, dom.scrollTop / maxScroll));
   viewportRatio.value = Math.max(0.08, Math.min(1, dom.clientHeight / Math.max(1, dom.scrollHeight)));
@@ -521,6 +529,7 @@ async function handleImageBlobSave(blob: Blob, suggestedName?: string) {
       strategy: settings.state.imageSaveStrategy,
       customDir: settings.state.imageSubfolderName,
       customAbsPath: settings.state.imageCustomAbsPath || null,
+      groupByNote: settings.state.imageGroupByNote,
       suggestedName: suggestedName ?? null,
       ext,
       base64Data: base64,
@@ -629,8 +638,14 @@ function mountEditor() {
         ? markdown({ base: markdownLanguage, codeLanguages: resolveCodeLanguageForMarkdown })
         : [];
 
+  const initialCursorPos =
+    !props.tab.jumpToLine && typeof props.tab.cursorPos === "number" && props.tab.cursorPos > 0
+      ? Math.min(props.tab.cursorPos, props.tab.content.length)
+      : 0;
+
   const state = EditorState.create({
     doc: props.tab.content,
+    selection: initialCursorPos > 0 ? { anchor: initialCursorPos } : undefined,
     extensions: [
       lineNumbersComp.of(settings.state.showLineNumbers ? lineNumbers() : []),
       wordWrapComp.of(settings.state.wordWrap ? EditorView.lineWrapping : []),
@@ -738,8 +753,14 @@ function mountEditor() {
   emit("outline-change", initialOutline);
   foldedHeadingLines.value = enableMarkdownFeatures ? getFoldedHeadingLines(view.state) : new Set();
   emitMetrics(view.state, true);
-  updateScrollMetrics();
-  if (props.tab.jumpToLine) scrollToLine(props.tab.jumpToLine);
+  if (props.tab.jumpToLine) {
+    const targetLine = props.tab.jumpToLine;
+    props.tab.jumpToLine = null;
+    scrollToLine(targetLine);
+    updateScrollMetrics();
+  } else {
+    restoreSavedScrollPosition();
+  }
 
   if (props.tab.kind === "other" && !isHuge) {
     const targetView = view;
@@ -751,9 +772,87 @@ function mountEditor() {
   }
 }
 
-onMounted(() => mountEditor());
+function restoreSavedScrollPosition() {
+  if (!view) return;
+  const savedTop = lastKnownScrollTop > 0 ? lastKnownScrollTop : (props.tab.scrollTop ?? 0);
+  if (savedTop > 0) {
+    const targetView = view;
+    restoringScroll = true;
+    targetView.scrollDOM.scrollTop = savedTop;
+    requestAnimationFrame(() => {
+      if (view !== targetView) {
+        restoringScroll = false;
+        return;
+      }
+      targetView.scrollDOM.scrollTop = savedTop;
+      requestAnimationFrame(() => {
+        if (view === targetView) {
+          targetView.scrollDOM.scrollTop = savedTop;
+          lastKnownScrollTop = savedTop;
+          props.tab.scrollTop = savedTop;
+          restoringScroll = false;
+          updateScrollMetrics();
+        } else {
+          restoringScroll = false;
+        }
+      });
+    });
+  } else {
+    updateScrollMetrics();
+  }
+}
+
+onMounted(() => {
+  freshMountPending = true;
+  lastKnownScrollTop = props.tab.scrollTop ?? 0;
+  mountEditor();
+});
+
+onDeactivated(() => {
+  if (view) {
+    const dom = view.scrollDOM;
+    // Vue KeepAlive detaches the DOM node before onDeactivated fires, which resets
+    // dom.scrollTop to 0. Only read dom.scrollTop if still connected & laid out;
+    // otherwise preserve lastKnownScrollTop captured during scrolling.
+    if (!restoringScroll && dom.isConnected && dom.clientHeight > 0) {
+      lastKnownScrollTop = dom.scrollTop;
+      props.tab.scrollTop = dom.scrollTop;
+    } else if (lastKnownScrollTop > 0) {
+      props.tab.scrollTop = lastKnownScrollTop;
+    }
+    props.tab.cursorPos = view.state.selection.main.head;
+  }
+});
+
+onActivated(() => {
+  if (freshMountPending) {
+    freshMountPending = false;
+    return;
+  }
+  if (!view) return;
+  emit("outline-change", docHeadings.value);
+  emitMetrics(view.state, false);
+  view.requestMeasure();
+  if (props.tab.jumpToLine) {
+    const targetLine = props.tab.jumpToLine;
+    props.tab.jumpToLine = null;
+    scrollToLine(targetLine);
+    updateScrollMetrics();
+  } else {
+    restoreSavedScrollPosition();
+  }
+});
+
 onBeforeUnmount(() => {
   if (view) {
+    const dom = view.scrollDOM;
+    if (!restoringScroll && dom.isConnected && dom.clientHeight > 0) {
+      props.tab.scrollTop = dom.scrollTop;
+    } else if (lastKnownScrollTop > 0) {
+      props.tab.scrollTop = lastKnownScrollTop;
+    }
+    props.tab.cursorPos = view.state.selection.main.head;
+    restoringScroll = false;
     view.scrollDOM.removeEventListener("scroll", updateScrollMetrics);
     view.destroy();
     view = null;
@@ -809,7 +908,11 @@ watch(
   }
 );
 watch(() => props.tab.jumpNonce, () => {
-  if (props.tab.jumpToLine) scrollToLine(props.tab.jumpToLine);
+  if (props.tab.jumpToLine) {
+    const targetLine = props.tab.jumpToLine;
+    props.tab.jumpToLine = null;
+    scrollToLine(targetLine);
+  }
 });
 </script>
 

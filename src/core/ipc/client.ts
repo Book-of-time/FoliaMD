@@ -270,6 +270,7 @@ export const ipc = {
     strategy: string;
     customDir: string;
     customAbsPath?: string | null;
+    groupByNote?: boolean;
     suggestedName?: string | null;
     ext: string;
     base64Data: string;
@@ -280,6 +281,7 @@ export const ipc = {
       strategy: params.strategy,
       customDir: params.customDir,
       customAbsPath: params.customAbsPath ?? null,
+      groupByNote: Boolean(params.groupByNote),
       suggestedName: params.suggestedName ?? null,
       ext: params.ext,
       base64Data: params.base64Data,
@@ -293,6 +295,7 @@ export const ipc = {
     strategy: string;
     customDir: string;
     customAbsPath?: string | null;
+    groupByNote?: boolean;
   }): Promise<SaveAssetResult> {
     return invoke<SaveAssetResult>("download_remote_image", {
       url: params.url,
@@ -301,6 +304,7 @@ export const ipc = {
       strategy: params.strategy,
       customDir: params.customDir,
       customAbsPath: params.customAbsPath ?? null,
+      groupByNote: Boolean(params.groupByNote),
     });
   },
 
