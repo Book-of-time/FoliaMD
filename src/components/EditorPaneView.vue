@@ -54,6 +54,8 @@ const { t } = useI18n();
 const props = defineProps<{
   pane: EditorPane;
   isActivePane: boolean;
+  isMacos?: boolean;
+  macosTrafficInset?: boolean;
   showExpandSidebarBtn?: boolean;
   showWindowControls?: boolean;
 }>();
@@ -507,7 +509,11 @@ defineExpose({ scrollTop, scrollBottom, openFindBar });
     @mousedown="focusPane"
   >
     <!-- Top Tab Bar (drag-region placed ONLY on empty spacer so tabs & tooltips work reliably) -->
-    <div class="tab-bar" @dblclick.self="winToggleMaximize">
+    <div
+      class="tab-bar"
+      :class="{ 'macos-traffic-inset': macosTrafficInset }"
+      @dblclick.self="winToggleMaximize"
+    >
       <button
         v-if="showExpandSidebarBtn"
         class="tb-btn expand-sidebar-btn"
@@ -896,26 +902,28 @@ defineExpose({ scrollTop, scrollBottom, openFindBar });
             <Sun v-if="isDarkAppearance" :size="15" />
             <Moon v-else :size="15" />
           </button>
-          <div class="tb-sep" />
-          <div class="win-controls">
-            <button
-              class="win-btn"
-              @click="winMinimize"
-              :data-tip="settings.state.minimizeToTray ? t('editor.winMinTrayTip') : t('editor.winMinTip')"
-            >
-              <Minus :size="14" />
-            </button>
-            <button class="win-btn" @click="winToggleMaximize" :data-tip="t('editor.winMaxTip')">
-              <Square :size="12" />
-            </button>
-            <button
-              class="win-btn win-close"
-              @click="winClose"
-              :data-tip="settings.state.closeToTray ? t('editor.winMinTrayTip') : t('editor.winCloseTip')"
-            >
-              <X :size="14" />
-            </button>
-          </div>
+          <template v-if="!isMacos">
+            <div class="tb-sep" />
+            <div class="win-controls">
+              <button
+                class="win-btn"
+                @click="winMinimize"
+                :data-tip="settings.state.minimizeToTray ? t('editor.winMinTrayTip') : t('editor.winMinTip')"
+              >
+                <Minus :size="14" />
+              </button>
+              <button class="win-btn" @click="winToggleMaximize" :data-tip="t('editor.winMaxTip')">
+                <Square :size="12" />
+              </button>
+              <button
+                class="win-btn win-close"
+                @click="winClose"
+                :data-tip="settings.state.closeToTray ? t('editor.winMinTrayTip') : t('editor.winCloseTip')"
+              >
+                <X :size="14" />
+              </button>
+            </div>
+          </template>
         </template>
       </div>
     </div>
@@ -1274,6 +1282,9 @@ defineExpose({ scrollTop, scrollBottom, openFindBar });
   gap: 4px;
   user-select: none;
   position: relative;
+}
+.tab-bar.macos-traffic-inset {
+  padding-left: 78px;
 }
 /* Bottom hairline rendered as a layer under .tab-strip so the active Chrome tab seamlessly covers it */
 .tab-bar::after {

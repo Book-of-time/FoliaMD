@@ -254,7 +254,19 @@ pub fn run() {
             // keeps the default `%LOCALAPPDATA%\com.folia.notes`.
             if let Some(mut win_cfg) = app.config().app.windows.first().cloned() {
                 win_cfg.create = true;
+                #[cfg(target_os = "macos")]
+                {
+                    // Use native macOS overlay titlebar so native traffic lights,
+                    // native fullscreen Space, green-button tile menu, and window shadows work.
+                    win_cfg.decorations = true;
+                }
                 let mut wb = tauri::WebviewWindowBuilder::from_config(app.handle(), &win_cfg)?;
+                #[cfg(target_os = "macos")]
+                {
+                    wb = wb
+                        .title_bar_style(tauri::TitleBarStyle::Overlay)
+                        .hidden_title(true);
+                }
                 if let Some(ref webview_dir) = portable_webview_dir {
                     let _ = std::fs::create_dir_all(webview_dir);
                     wb = wb.data_directory(webview_dir.clone());

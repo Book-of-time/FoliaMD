@@ -24,9 +24,14 @@ import { useTabsStore, type SavedWorkspaceLayout } from "@/stores/tabs";
 import { destroyAllTerminalInstances } from "@/core/terminal/terminalRegistry";
 import { useI18n } from "@/core/i18n";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 
 const { t } = useI18n();
+const isMacOs =
+  typeof navigator !== "undefined" &&
+  /mac|darwin/i.test(`${navigator.platform ?? ""} ${navigator.userAgent ?? ""}`);
+const isWindowFullscreen = ref(false);
 
 const settings = useSettingsStore();
 const wsStore = useWorkspaceStore();
@@ -210,6 +215,7 @@ let unlistenExternal: UnlistenFn | null = null;
 let unlistenTree: UnlistenFn | null = null;
 let unlistenOpenFiles: UnlistenFn | null = null;
 let unlistenDragDrop: UnlistenFn | null = null;
+let unlistenWinResize: UnlistenFn | null = null;
 let treeRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 let gestureCtrl: MouseGestureController | null = null;
 const externalDropHover = ref(false);
@@ -643,6 +649,20 @@ onMounted(async () => {
   gestureCtrl.mount();
 
   if (isTauriRuntime()) {
+    if (isMacOs) {
+      const win = getCurrentWindow();
+      const syncFullscreen = () => {
+        void win.isFullscreen().then((fs) => {
+          isWindowFullscreen.value = fs;
+        }).catch(() => {});
+      };
+      syncFullscreen();
+      try {
+        unlistenWinResize = await win.onResized(syncFullscreen);
+      } catch {
+        // ignore
+      }
+    }
     const pendingTreePaths = new Set<string>();
     unlistenExternal = await ipc.onExternalFileChanged((ev) => void tabsStore.handleExternalFileEvent(ev));
     unlistenOpenFiles = await ipc.onOpenExternalFiles((paths) => {
@@ -734,6 +754,7 @@ onBeforeUnmount(() => {
   unlistenTree?.();
   unlistenOpenFiles?.();
   unlistenDragDrop?.();
+  unlistenWinResize?.();
   destroyAllTerminalInstances();
   void persistFullConfig();
 });
@@ -777,6 +798,7 @@ onBeforeUnmount(() => {
       >
         <Sidebar
           ref="sidebarRef"
+          :macos-traffic-inset="isMacOs && !isWindowFullscreen"
           @open-settings="settingsOpen = true"
           @collapse-sidebar="sidebarVisible = false; sidebarHovered = false"
           @autohide-changed="handleAutoHideChanged"
@@ -807,6 +829,8 @@ onBeforeUnmount(() => {
               :ref="(el) => setPaneRef(pane.id, el)"
               :pane="pane"
               :is-active-pane="tabsStore.activePaneId === pane.id"
+              :is-macos="isMacOs"
+              :macos-traffic-inset="isMacOs && !isWindowFullscreen && (!sidebarVisible || settings.state.sidebarAutoHide) && idx === 0"
               :show-expand-sidebar-btn="(!sidebarVisible || settings.state.sidebarAutoHide) && idx === 0"
               :show-window-controls="
                 tabsStore.splitDirection === 'horizontal'

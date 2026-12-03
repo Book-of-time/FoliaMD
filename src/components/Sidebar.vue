@@ -56,6 +56,10 @@ import { useI18n } from "@/core/i18n";
 
 const { t } = useI18n();
 
+defineProps<{
+  macosTrafficInset?: boolean;
+}>();
+
 const emit = defineEmits<{
   (e: "open-settings"): void;
   (e: "collapse-sidebar"): void;
@@ -1104,6 +1108,8 @@ async function handleDropMove(payload: { srcPath: string; destDir: string }) {
 
 <template>
   <aside class="sidebar" @click="closeContextMenu">
+    <!-- Native macOS traffic-light safe strip (window drag handle, hidden automatically in fullscreen) -->
+    <div v-if="macosTrafficInset" class="macos-traffic-strip" data-tauri-drag-region />
     <!-- Obsidian-style compact top toolbar aligned with TabBar height (38px) -->
     <div class="sidebar-top-bar">
       <div class="toolbar-left">
@@ -1663,6 +1669,13 @@ async function handleDropMove(payload: { srcPath: string; destDir: string }) {
   overflow: hidden;
   user-select: none;
   position: relative;
+}
+
+.macos-traffic-strip {
+  height: 30px;
+  flex-shrink: 0;
+  width: 100%;
+  user-select: none;
 }
 
 .sidebar-top-bar {
