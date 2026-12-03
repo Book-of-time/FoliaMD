@@ -36,9 +36,25 @@ import {
   Folder,
   FolderOpen,
   FileUp,
+  FileCode2,
 } from "lucide-vue-next";
 import FileTreeNode from "./FileTreeNode.vue";
-import { ipc, parseIpcError, type FileNode, type LineEnding, type SearchMatch } from "@/core/ipc/client";
+import {
+  ipc,
+  isTauriRuntime,
+  parseIpcError,
+  type FileNode,
+  type LineEnding,
+  type NoteTemplateInfo,
+  type SearchMatch,
+} from "@/core/ipc/client";
+import {
+  NO_TEMPLATE_SENTINEL,
+  folderNameFromDirPath,
+  normalizeTemplateDirKey,
+  renderNoteTemplate,
+  resolveFolderTemplate,
+} from "@/core/templates/noteTemplates";
 import { rewriteLinksInMarkdown } from "@/core/markdown/wikilinks";
 import {
   collectFolderJumpItems,
@@ -468,6 +484,7 @@ const promptModal = reactive<{
   targetPath: string;
   workspaceId: string;
   isFolder: boolean;
+  selectedTemplate: string;
 }>({
   open: false,
   mode: "newNote",
@@ -478,7 +495,63 @@ const promptModal = reactive<{
   targetPath: "",
   workspaceId: "",
   isFolder: false,
+  selectedTemplate: "",
 });
+
+const availableTemplates = ref<NoteTemplateInfo[]>([]);
+
+async function refreshAvailableTemplates() {
+  if (!isTauriRuntime()) {
+    availableTemplates.value = [];
+    return;
+  }
+  try {
+    availableTemplates.value = await ipc.listNoteTemplates();
+  } catch {
+    availableTemplates.value = [];
+  }
+}
+
+const folderTemplateModal = reactive<{
+  open: boolean;
+  dirPath: string;
+  dirLabel: string;
+  value: string;
+}>({
+  open: false,
+  dirPath: "",
+  dirLabel: "",
+  value: "",
+});
+const folderTplBackdropDown = ref(false);
+
+function getExplicitFolderTemplate(dirPath: string): string {
+  const targetKey = normalizeTemplateDirKey(dirPath);
+  for (const [k, v] of Object.entries(settings.state.folderTemplates ?? {})) {
+    if (normalizeTemplateDirKey(k) === targetKey) return v;
+  }
+  return "";
+}
+
+async function openFolderTemplateModal() {
+  const dirPath = ctxMenu.node?.path ?? ctxMenu.workspace?.rootPath ?? "";
+  const dirLabel = ctxMenu.node?.name ?? ctxMenu.workspace?.name ?? "";
+  closeContextMenu();
+  if (!dirPath) return;
+  await refreshAvailableTemplates();
+  folderTemplateModal.dirPath = dirPath;
+  folderTemplateModal.dirLabel = dirLabel || folderNameFromDirPath(dirPath);
+  folderTemplateModal.value = getExplicitFolderTemplate(dirPath);
+  folderTemplateModal.open = true;
+}
+
+function saveFolderTemplateModal() {
+  if (!folderTemplateModal.dirPath) return;
+  const val = folderTemplateModal.value.trim();
+  settings.setFolderTemplate(folderTemplateModal.dirPath, val ? val : null);
+  folderTemplateModal.open = false;
+  tabsStore.showToast(t("sidebar.folderTplSaved"));
+}
 
 interface PendingLinkUpdateEntry {
   notePath: string;
@@ -830,6 +903,17 @@ function triggerNewNote(explicitDir?: string, explicitWsId?: string) {
   promptModal.targetPath = target.dir;
   promptModal.workspaceId = target.workspaceId;
   promptModal.isFolder = false;
+  promptModal.selectedTemplate =
+    resolveFolderTemplate(target.dir, settings.state.folderTemplates) ?? "";
+  void refreshAvailableTemplates().then(() => {
+    // If bound template was deleted from disk, fall back cleanly to blank
+    if (
+      promptModal.selectedTemplate &&
+      !availableTemplates.value.some((tpl) => tpl.fileName === promptModal.selectedTemplate)
+    ) {
+      promptModal.selectedTemplate = "";
+    }
+  });
 }
 
 function triggerNewFolder(explicitDir?: string, explicitWsId?: string) {
@@ -1021,7 +1105,20 @@ async function submitPrompt() {
 
   try {
     if (mode === "newNote") {
-      const created = await ipc.createFile(targetPath, val, `# ${val.replace(/\.md$/i, "")}\n\n`);
+      const noteTitle = val.replace(/\.md$/i, "");
+      let initialContent = `# ${noteTitle}\n\n`;
+      if (promptModal.selectedTemplate) {
+        try {
+          const rawTpl = await ipc.readNoteTemplate(promptModal.selectedTemplate);
+          initialContent = renderNoteTemplate(rawTpl, {
+            title: noteTitle,
+            folder: folderNameFromDirPath(targetPath),
+          });
+        } catch (tplErr) {
+          console.warn("[FoliaMD] failed to read note template:", tplErr);
+        }
+      }
+      const created = await ipc.createFile(targetPath, val, initialContent);
       if (workspaceId) await wsStore.refreshWorkspace(workspaceId);
       await tabsStore.openFile(created, { workspaceId });
     } else if (mode === "newFolder") {
@@ -1557,6 +1654,10 @@ async function handleDropMove(payload: { srcPath: string; destDir: string }) {
           </template>
           <div class="ctx-sep" />
           <template v-if="ctxIsFolder">
+            <button class="ctx-item" @click="openFolderTemplateModal()">
+              <FileCode2 :size="14" /> {{ t("sidebar.ctxSetFolderTemplate") }}
+            </button>
+            <div class="ctx-sep" />
             <div class="ctx-section-label">
               <ArrowUpDown :size="12" />
               <span>{{ ctxIsWorkspaceRoot ? t("sort.wsSortTitle") : t("sort.folderSortTitle") }}</span>
@@ -1615,9 +1716,52 @@ async function handleDropMove(payload: { srcPath: string; destDir: string }) {
             @keydown.esc="promptModal.open = false"
             class="prompt-input"
           />
+          <div v-if="promptModal.mode === 'newNote'" class="prompt-tpl-row">
+            <span class="prompt-tpl-label">{{ t("sidebar.newNoteTemplateLabel") }}</span>
+            <select v-model="promptModal.selectedTemplate" class="prompt-select">
+              <option value="">{{ t("sidebar.newNoteTemplateBlank") }}</option>
+              <option v-for="tpl in availableTemplates" :key="tpl.fileName" :value="tpl.fileName">
+                {{ tpl.name }}
+              </option>
+            </select>
+          </div>
           <div class="prompt-actions">
             <button class="btn-ghost" @click="promptModal.open = false">{{ t("common.cancel") }}</button>
             <button class="primary-btn" @click="submitPrompt">{{ t("common.confirm") }}</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Folder Default Note Template Modal -->
+      <div
+        v-if="folderTemplateModal.open"
+        class="modal-backdrop"
+        @mousedown="folderTplBackdropDown = $event.target === $event.currentTarget"
+        @mouseup="if (folderTplBackdropDown && $event.target === $event.currentTarget) folderTemplateModal.open = false; folderTplBackdropDown = false"
+      >
+        <div class="prompt-dialog">
+          <h3>{{ t("sidebar.folderTplModalTitle") }}</h3>
+          <p class="prompt-hint">{{ folderTemplateModal.dirLabel }} ({{ folderTemplateModal.dirPath }})</p>
+          <select v-model="folderTemplateModal.value" class="prompt-select full-width">
+            <option value="">{{ t("sidebar.folderTplInherit") }}</option>
+            <option :value="NO_TEMPLATE_SENTINEL">{{ t("sidebar.folderTplDisable") }}</option>
+            <option v-for="tpl in availableTemplates" :key="tpl.fileName" :value="tpl.fileName">
+              {{ tpl.name }}
+            </option>
+          </select>
+          <p v-if="availableTemplates.length === 0" class="prompt-hint" style="margin-top: 8px">
+            {{ t("sidebar.folderTplEmptyHint") }}
+          </p>
+          <div class="prompt-actions">
+            <button
+              class="btn-ghost"
+              style="margin-right: auto"
+              @click="folderTemplateModal.open = false; emit('open-settings')"
+            >
+              {{ t("sidebar.manageTemplatesBtn") }}
+            </button>
+            <button class="btn-ghost" @click="folderTemplateModal.open = false">{{ t("common.cancel") }}</button>
+            <button class="primary-btn" @click="saveFolderTemplateModal">{{ t("common.confirm") }}</button>
           </div>
         </div>
       </div>
@@ -2230,7 +2374,7 @@ async function handleDropMove(payload: { srcPath: string; destDir: string }) {
 .badge {
   font-size: 10.5px;
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--sidebar-hover);
   color: var(--sidebar-text-muted);
 }
@@ -2349,8 +2493,29 @@ async function handleDropMove(payload: { srcPath: string; destDir: string }) {
 .prompt-dialog { width: 380px; background: var(--bg-elevated); border: 1px solid var(--border-color); border-radius: var(--radius-lg); box-shadow: var(--shadow-md); padding: 18px 20px; }
 .prompt-dialog h3 { margin: 0 0 10px; font-size: 15px; }
 .prompt-hint { margin: 0 0 10px; font-size: 12px; line-height: 1.5; color: var(--text-secondary); white-space: pre-line; word-break: break-all; }
-.prompt-input { width: 100%; height: 36px; padding: 0 12px; border: 1px solid var(--border-color); border-radius: var(--radius-sm); background: var(--bg-surface); color: var(--text-primary); font-size: 13.5px; outline: none; }
+.prompt-input { width: 100%; height: 36px; padding: 0 12px; border: 1px solid var(--border-color); border-radius: var(--radius-pill); background: var(--bg-surface); color: var(--text-primary); font-size: 13.5px; outline: none; }
 .prompt-input:focus { border-color: var(--accent); }
+.prompt-tpl-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.prompt-tpl-label { font-size: 12.5px; color: var(--text-secondary); flex-shrink: 0; }
+.prompt-select {
+  flex: 1;
+  height: 32px;
+  padding: 0 28px 0 12px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  outline: none;
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='%238892a6' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  cursor: pointer;
+}
+.prompt-select.full-width { width: 100%; }
+.prompt-select:focus { border-color: var(--accent); }
 .prompt-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .link-update-dialog { width: 440px; }
 .link-update-desc { margin: 0 0 10px; font-size: 13px; line-height: 1.55; color: var(--text-secondary); }

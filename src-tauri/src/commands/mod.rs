@@ -1039,6 +1039,158 @@ pub fn list_system_fonts() -> Vec<String> {
     enumerate_installed_fonts()
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteTemplateInfo {
+    pub name: String,
+    pub file_name: String,
+    pub path: String,
+}
+
+fn ensure_templates_dir(state: &AppRuntimeState) -> Result<PathBuf, FoliaError> {
+    let dir = state.app_data_dir.join("templates");
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+fn sanitize_template_filename(raw: &str) -> Result<String, FoliaError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(FoliaError::InvalidPath("模板名称不能为空".to_string()));
+    }
+    if trimmed.contains('/') || trimmed.contains('\\') || trimmed.contains("..") {
+        return Err(FoliaError::InvalidPath("模板名称包含非法路径字符".to_string()));
+    }
+    let clean: String = trimmed
+        .chars()
+        .map(|c| {
+            if matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let stem = clean.trim_end_matches(['.', ' ']);
+    if stem.is_empty() {
+        return Err(FoliaError::InvalidPath("模板名称无效".to_string()));
+    }
+    if stem.to_ascii_lowercase().ends_with(".md") {
+        Ok(stem.to_string())
+    } else {
+        Ok(format!("{stem}.md"))
+    }
+}
+
+#[tauri::command]
+pub fn list_note_templates(state: State<'_, AppRuntimeState>) -> Result<Vec<NoteTemplateInfo>, FoliaError> {
+    let dir = ensure_templates_dir(&state)?;
+    let mut items = Vec::new();
+    for entry in std::fs::read_dir(&dir)?.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if ext != "md" && ext != "markdown" && ext != "txt" {
+            continue;
+        }
+        let file_name = entry.file_name().to_string_lossy().to_string();
+        let name = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| file_name.clone());
+        items.push(NoteTemplateInfo {
+            name,
+            file_name,
+            path: path_to_string(&path),
+        });
+    }
+    items.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    Ok(items)
+}
+
+#[tauri::command]
+pub fn read_note_template(
+    state: State<'_, AppRuntimeState>,
+    file_name: String,
+) -> Result<String, FoliaError> {
+    let dir = ensure_templates_dir(&state)?;
+    if file_name.contains('/') || file_name.contains('\\') || file_name.contains("..") {
+        return Err(FoliaError::InvalidPath("非法模板文件名".to_string()));
+    }
+    let path = dir.join(&file_name);
+    let doc = fs::read_document(&path)?;
+    Ok(doc.content)
+}
+
+#[tauri::command]
+pub fn create_note_template(
+    state: State<'_, AppRuntimeState>,
+    name: String,
+    content: Option<String>,
+) -> Result<NoteTemplateInfo, FoliaError> {
+    let dir = ensure_templates_dir(&state)?;
+    let file_name = sanitize_template_filename(&name)?;
+    let path = dir.join(&file_name);
+    if !path.exists() {
+        let initial = content.unwrap_or_else(|| {
+            "---\ntitle: {{title}}\ndate: {{datetime}}\n---\n\n# {{title}}\n\n".to_string()
+        });
+        std::fs::write(&path, initial.as_bytes())?;
+    }
+    let display_name = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| file_name.clone());
+    Ok(NoteTemplateInfo {
+        name: display_name,
+        file_name,
+        path: path_to_string(&path),
+    })
+}
+
+#[tauri::command]
+pub fn delete_note_template(
+    state: State<'_, AppRuntimeState>,
+    file_name: String,
+) -> Result<(), FoliaError> {
+    let dir = ensure_templates_dir(&state)?;
+    if file_name.contains('/') || file_name.contains('\\') || file_name.contains("..") {
+        return Err(FoliaError::InvalidPath("非法模板文件名".to_string()));
+    }
+    let path = dir.join(&file_name);
+    if path.exists() {
+        if trash::delete(&path).is_err() {
+            std::fs::remove_file(&path)?;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn open_templates_dir(state: State<'_, AppRuntimeState>) -> Result<String, FoliaError> {
+    let dir = ensure_templates_dir(&state)?;
+    let dir_str = path_to_string(&dir);
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("explorer").arg(&dir_str).spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(&dir_str).spawn();
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(&dir_str).spawn();
+    }
+    Ok(dir_str)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

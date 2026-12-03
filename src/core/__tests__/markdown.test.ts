@@ -32,6 +32,11 @@ import {
   computeMarkdownHeadingFoldRange,
   computeStickyHeadingChain,
 } from "@/core/markdown/headingFolding";
+import {
+  NO_TEMPLATE_SENTINEL,
+  renderNoteTemplate,
+  resolveFolderTemplate,
+} from "@/core/templates/noteTemplates";
 import { Text } from "@codemirror/state";
 import {
   getLanguageDisplayNameForFilename,
@@ -1080,5 +1085,22 @@ colors:
 
     const remote = formatMissingImageLabel("https://cdn.example.com/img/hero.webp", "https://cdn.example.com/img/hero.webp");
     expect(remote.text).toBe("无法加载网络图片「hero.webp」（cdn.example.com）");
+  });
+
+  it("renders note template placeholders and resolves inherited/overridden folder templates", () => {
+    const rendered = renderNoteTemplate(
+      "# {{title}}\nDate: {{date}} {{time}}\nFull: {{ datetime }}\nDir: {{folder}}",
+      { title: "周报", folder: "工作", now: new Date(2026, 11, 3, 9, 5) }
+    );
+    expect(rendered).toBe("# 周报\nDate: 2026-12-03 09:05\nFull: 2026-12-03 09:05\nDir: 工作");
+
+    const bindings = {
+      "D:\\Notes\\Work": "meeting.md",
+      "D:\\Notes\\Work\\Scratch": NO_TEMPLATE_SENTINEL,
+    };
+    expect(resolveFolderTemplate("D:\\Notes\\Work\\2026\\Q4", bindings)).toBe("meeting.md");
+    expect(resolveFolderTemplate("D:\\Notes\\Work\\Scratch", bindings)).toBeNull();
+    expect(resolveFolderTemplate("D:\\Notes\\Work\\Scratch\\Sub", bindings)).toBeNull();
+    expect(resolveFolderTemplate("D:\\Notes\\Personal", bindings)).toBeNull();
   });
 });

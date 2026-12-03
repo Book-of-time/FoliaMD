@@ -51,6 +51,12 @@ export interface FoliaIpcError {
   conflict?: ConflictPayload;
 }
 
+export interface NoteTemplateInfo {
+  name: string;
+  fileName: string;
+  path: string;
+}
+
 export interface AttachmentItem {
   name: string;
   path: string;
@@ -558,5 +564,28 @@ export const ipc = {
 
   historyClearAll(): Promise<number> {
     return invoke<number>("history_clear_all");
+  },
+
+  listNoteTemplates(): Promise<NoteTemplateInfo[]> {
+    return invoke<NoteTemplateInfo[]>("list_note_templates");
+  },
+
+  readNoteTemplate(fileName: string): Promise<string> {
+    return invoke<string>("read_note_template", { fileName });
+  },
+
+  createNoteTemplate(name: string, content?: string | null): Promise<NoteTemplateInfo> {
+    return invoke<NoteTemplateInfo>("create_note_template", {
+      name,
+      content: content ?? null,
+    });
+  },
+
+  deleteNoteTemplate(fileName: string): Promise<void> {
+    return invoke<void>("delete_note_template", { fileName });
+  },
+
+  openTemplatesDir(): Promise<string> {
+    return invoke<string>("open_templates_dir");
   },
 };

@@ -52,7 +52,14 @@ import {
   checkGithubUpdate,
   type UpdateCheckResult,
 } from "@/core/update/updater";
-import { ipc, isTauriRuntime, type DetectedShellInfo, type HistoryStats } from "@/core/ipc/client";
+import {
+  ipc,
+  isTauriRuntime,
+  type DetectedShellInfo,
+  type HistoryStats,
+  type NoteTemplateInfo,
+} from "@/core/ipc/client";
+import { NO_TEMPLATE_SENTINEL } from "@/core/templates/noteTemplates";
 import { useSettingsStore } from "@/stores/settings";
 import { useTabsStore } from "@/stores/tabs";
 import { useWorkspaceStore } from "@/stores/workspace";
@@ -146,11 +153,73 @@ const RECOMMENDED_MONO_FONTS = [
   "Courier New",
 ];
 
+const noteTemplates = ref<NoteTemplateInfo[]>([]);
+const newTemplateName = ref("");
+const folderTemplateEntries = computed(() =>
+  Object.entries(settings.state.folderTemplates ?? {}).map(([dir, tpl]) => ({
+    dir,
+    tpl,
+    label: tpl === NO_TEMPLATE_SENTINEL ? t("sidebar.folderTplDisable") : tpl.replace(/\.md$/i, ""),
+  }))
+);
+
+async function refreshNoteTemplates() {
+  if (!isTauriRuntime()) {
+    noteTemplates.value = [];
+    return;
+  }
+  try {
+    noteTemplates.value = await ipc.listNoteTemplates();
+  } catch {
+    noteTemplates.value = [];
+  }
+}
+
+async function handleCreateNoteTemplate() {
+  const name = newTemplateName.value.trim();
+  if (!name || !isTauriRuntime()) return;
+  try {
+    const created = await ipc.createNoteTemplate(name);
+    newTemplateName.value = "";
+    await refreshNoteTemplates();
+    emit("close");
+    await tabsStore.openExternalPaths([created.path]);
+  } catch (err) {
+    tabsStore.showToast(String(err), 3000);
+  }
+}
+
+async function handleEditNoteTemplate(tpl: NoteTemplateInfo) {
+  emit("close");
+  await tabsStore.openExternalPaths([tpl.path]);
+}
+
+async function handleDeleteNoteTemplate(tpl: NoteTemplateInfo) {
+  if (!isTauriRuntime()) return;
+  try {
+    await ipc.deleteNoteTemplate(tpl.fileName);
+    settings.removeTemplateBindings(tpl.fileName);
+    await refreshNoteTemplates();
+  } catch (err) {
+    tabsStore.showToast(String(err), 3000);
+  }
+}
+
+async function handleOpenTemplatesDir() {
+  if (!isTauriRuntime()) return;
+  try {
+    await ipc.openTemplatesDir();
+  } catch {
+    // ignore
+  }
+}
+
 watch(
   () => props.open,
   async (isOpen) => {
     if (isOpen && isTauriRuntime()) {
       void refreshHistoryStats();
+      void refreshNoteTemplates();
       if (detectedShells.value.length === 0) {
         try {
           detectedShells.value = await ipc.terminalListShells();
@@ -303,6 +372,12 @@ function handleSaveVisualAsNewTheme() {
   editingCustomThemeId.value = newTheme.id;
   yamlDraft.value = serializeThemeToYaml(newTheme);
   flashYamlFeedback(t("settings.yamlMsgSaved", { name: newTheme.name }));
+}
+
+function handleResetThemeColors() {
+  settings.resetCustomColors();
+  syncYamlFromEffective(false);
+  flashYamlFeedback(t("settings.colorsRestored"));
 }
 
 function handleDeleteCustomTheme(id: string) {
@@ -656,6 +731,9 @@ onBeforeUnmount(() => {
                     {{ t("settings.yamlTipPrefix") }} <code>name</code> / <code>mode: light|dark</code> / <code>colors</code>{{ t("settings.yamlTipSuffix") }}
                   </span>
                   <div class="yaml-footer-btns">
+                    <button class="mini-action-btn" @click="handleResetThemeColors">
+                      <RotateCcw :size="12" /> {{ t("settings.resetDefaultColors") }}
+                    </button>
                     <button
                       v-if="editingCustomThemeId"
                       class="mini-action-btn"
@@ -893,6 +971,70 @@ onBeforeUnmount(() => {
               </div>
             </div>
             <p class="setting-hint">{{ t("settings.remoteImgHint") }}</p>
+
+            <h2 class="section-title" style="margin-top: 24px">{{ t("settings.templatesSection") }}</h2>
+            <p class="setting-hint">{{ t("settings.templatesHint") }}</p>
+            <div class="form-row">
+              <div class="inline-controls custom-dir-controls" style="max-width: 100%; flex: 1">
+                <input
+                  v-model="newTemplateName"
+                  class="pill-input"
+                  :placeholder="t('settings.templateNamePlaceholder')"
+                  @keydown.enter="handleCreateNoteTemplate"
+                />
+                <button
+                  class="mini-action-btn accent"
+                  :disabled="!newTemplateName.trim()"
+                  @click="handleCreateNoteTemplate"
+                >
+                  <Plus :size="13" /> {{ t("settings.templateCreateBtn") }}
+                </button>
+                <button class="mini-action-btn" @click="handleOpenTemplatesDir">
+                  <FolderOpen :size="13" /> {{ t("settings.templateOpenDirBtn") }}
+                </button>
+              </div>
+            </div>
+
+            <div class="ws-remote-img-box" style="margin-top: 4px">
+              <div class="ws-remote-img-title">
+                {{ t("settings.templatesListTitle", { count: noteTemplates.length }) }}
+              </div>
+              <div v-if="noteTemplates.length === 0" class="setting-hint" style="margin: 4px 0 0">
+                {{ t("settings.templatesEmpty") }}
+              </div>
+              <div v-for="tpl in noteTemplates" :key="tpl.fileName" class="ws-remote-img-row">
+                <span class="ws-remote-img-name" :title="tpl.path">{{ tpl.name }}</span>
+                <div class="inline-controls" style="gap: 4px">
+                  <button class="mini-action-btn" @click="handleEditNoteTemplate(tpl)">
+                    {{ t("settings.templateEditBtn") }}
+                  </button>
+                  <button
+                    class="row-icon-btn danger"
+                    @click="handleDeleteNoteTemplate(tpl)"
+                    :title="t('settings.templateDeleteTip')"
+                  >
+                    <Trash2 :size="13" />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div v-if="folderTemplateEntries.length > 0" class="ws-remote-img-box" style="margin-top: 10px">
+              <div class="ws-remote-img-title">{{ t("settings.templateBindingsTitle") }}</div>
+              <div v-for="entry in folderTemplateEntries" :key="entry.dir" class="ws-remote-img-row">
+                <span class="ws-remote-img-name" :title="entry.dir">{{ entry.dir }}</span>
+                <div class="inline-controls" style="gap: 6px">
+                  <span class="custom-tag">{{ entry.label }}</span>
+                  <button
+                    class="row-icon-btn danger"
+                    @click="settings.setFolderTemplate(entry.dir, null)"
+                    :title="t('settings.templateUnbindTip')"
+                  >
+                    <X :size="13" />
+                  </button>
+                </div>
+              </div>
+            </div>
 
             <h2 class="section-title" style="margin-top: 24px">{{ t("settings.traySection") }}</h2>
             <div class="form-row">
@@ -1265,14 +1407,14 @@ onBeforeUnmount(() => {
 .settings-modal { width: min(880px, 92vw); height: min(680px, 86vh); background: var(--bg-elevated); border: 1px solid var(--border-color); border-radius: var(--radius-lg); box-shadow: var(--shadow-md); display: flex; overflow: hidden; position: relative; }
 .settings-sidebar { width: 205px; background: var(--bg-base); border-right: 1px solid var(--border-color); padding: 18px 10px; display: flex; flex-direction: column; gap: 4px; }
 .settings-brand { font-size: 14px; font-weight: 700; padding: 4px 10px 14px; color: var(--text-primary); }
-.s-nav-item { border: none; background: transparent; text-align: left; padding: 9px 12px; border-radius: var(--radius-sm); font-size: 13px; color: var(--text-secondary); cursor: pointer; }
+.s-nav-item { border: none; background: transparent; text-align: left; padding: 9px 14px; border-radius: var(--radius-pill); font-size: 13px; color: var(--text-secondary); cursor: pointer; }
 .s-nav-item:hover { background: var(--bg-hover); color: var(--text-primary); }
 .s-nav-item.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .settings-sidebar-footer { margin-top: auto; padding-top: 12px; }
-.reset-btn { width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 10px; border: 1px solid var(--border-color); background: transparent; color: var(--text-muted); border-radius: var(--radius-sm); font-size: 12px; cursor: pointer; }
+.reset-btn { width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 12px; border: 1px solid var(--border-color); background: transparent; color: var(--text-muted); border-radius: var(--radius-pill); font-size: 12px; cursor: pointer; }
 .reset-btn:hover { color: var(--text-primary); border-color: var(--text-muted); }
 .settings-content { flex: 1; overflow-y: auto; padding: 24px 30px; position: relative; }
-.close-btn { position: sticky; top: 0; float: right; border: none; background: var(--bg-base); color: var(--text-muted); width: 30px; height: 30px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; z-index: 2; }
+.close-btn { position: sticky; top: 0; float: right; border: none; background: var(--bg-base); color: var(--text-muted); width: 30px; height: 30px; border-radius: var(--radius-pill); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; z-index: 2; }
 .close-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
 .section-title { font-size: 14px; font-weight: 700; margin: 0 0 16px; padding-bottom: 8px; border-bottom: 1px solid var(--border-color); color: var(--text-primary); }
 .section-title.no-border { border-bottom: none; margin-bottom: 0; padding-bottom: 0; }
@@ -1290,8 +1432,8 @@ onBeforeUnmount(() => {
 .segmented button.active { background: var(--bg-active); color: var(--text-primary); font-weight: 600; }
 .toggle-wrap { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; }
 .toggle-wrap input { display: none; }
-.toggle-track { width: 40px; height: 22px; border-radius: 999px; background: var(--border-color); position: relative; transition: background 0.16s; }
-.toggle-track::after { content: ""; position: absolute; width: 16px; height: 16px; border-radius: 50%; background: #ffffff; top: 3px; left: 3px; transition: transform 0.16s; }
+.toggle-track { width: 40px; height: 22px; border-radius: var(--radius-pill); background: var(--border-color); position: relative; transition: background 0.16s, border-radius 0.16s; }
+.toggle-track::after { content: ""; position: absolute; width: 16px; height: 16px; border-radius: var(--radius-pill); background: #ffffff; top: 3px; left: 3px; transition: transform 0.16s, border-radius 0.16s; }
 .toggle-wrap input:checked + .toggle-track { background: var(--text-primary); }
 .toggle-wrap input:checked + .toggle-track::after { transform: translateX(18px); }
 .toggle-text { font-size: 12.5px; color: var(--text-secondary); }
@@ -1305,8 +1447,8 @@ onBeforeUnmount(() => {
 .swatch-dot { width: 11px; height: 11px; border-radius: 50%; }
 .theme-card-footer { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
 .theme-card-name { font-size: 12px; font-weight: 500; font-family: var(--font-editor); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.custom-tag { font-size: 10px; padding: 1px 5px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); flex-shrink: 0; }
-.theme-del-btn { width: 20px; height: 20px; border: none; border-radius: 4px; background: transparent; color: inherit; opacity: 0.45; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.custom-tag { font-size: 10px; padding: 1px 5px; border-radius: var(--radius-pill); background: var(--accent-soft); color: var(--accent); flex-shrink: 0; }
+.theme-del-btn { width: 20px; height: 20px; border: none; border-radius: var(--radius-sm); background: transparent; color: inherit; opacity: 0.45; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
 .theme-card:hover .theme-del-btn { opacity: 0.9; }
 .theme-del-btn:hover { background: color-mix(in srgb, var(--danger) 18%, transparent); color: var(--danger); opacity: 1; }
 .theme-add-card { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; border: 1.5px dashed var(--border-color); background: var(--bg-base); color: var(--text-muted); font-size: 12px; min-height: 60px; }
@@ -1319,20 +1461,20 @@ onBeforeUnmount(() => {
 .mini-action-btn.accent { border-color: var(--accent); color: var(--accent); background: var(--bg-surface); font-weight: 500; }
 .mini-action-btn.accent:hover { background: var(--accent-soft); }
 .custom-color-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 8px; }
-.color-chip-item { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--radius-sm); background: var(--bg-surface); border: 1px solid var(--border-color); cursor: pointer; }
+.color-chip-item { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: var(--radius-md); background: var(--bg-surface); border: 1px solid var(--border-color); cursor: pointer; }
 .color-chip-item.customized { border-color: var(--accent); }
-.color-input { width: 24px; height: 24px; padding: 0; border: 1px solid var(--border-color); border-radius: 5px; background: transparent; cursor: pointer; flex-shrink: 0; }
+.color-input { width: 24px; height: 24px; padding: 0; border: 1px solid var(--border-color); border-radius: var(--radius-sm); background: transparent; cursor: pointer; flex-shrink: 0; }
 .color-chip-meta { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .color-chip-label { font-size: 12px; color: var(--text-primary); line-height: 1.25; }
 .color-chip-hex { font-size: 10.5px; font-family: var(--font-editor); color: var(--text-muted); text-transform: uppercase; }
-.color-reset-dot { width: 20px; height: 20px; border: none; background: transparent; color: var(--text-muted); border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.color-reset-dot { width: 20px; height: 20px; border: none; background: transparent; color: var(--text-muted); border-radius: var(--radius-sm); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
 .color-reset-dot:hover { background: var(--bg-hover); color: var(--accent); }
 
 .yaml-editor-textarea {
   width: 100%;
   min-height: 220px;
   padding: 10px 12px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-color);
   background: var(--bg-surface);
   color: var(--text-primary);
@@ -1363,11 +1505,20 @@ onBeforeUnmount(() => {
   margin-top: 10px;
 }
 .yaml-tip-msg { font-size: 11.5px; color: var(--text-muted); }
-.yaml-tip-msg code { font-family: var(--font-editor); background: var(--bg-surface); padding: 1px 4px; border-radius: 3px; }
+.yaml-tip-msg code { font-family: var(--font-editor); background: var(--bg-surface); padding: 1px 4px; border-radius: var(--radius-sm); }
 .yaml-ok-msg { font-size: 12px; color: var(--accent); font-weight: 500; }
 .yaml-footer-btns { display: flex; align-items: center; gap: 6px; }
 
 .pill-input, .pill-select { flex: 1; max-width: 360px; height: 34px; padding: 0 14px; border: 1px solid var(--border-color); border-radius: var(--radius-pill); background: var(--bg-base); color: var(--text-primary); font-size: 13px; outline: none; }
+.pill-select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 32px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238892a6' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  cursor: pointer;
+}
 .pill-input:focus, .pill-select:focus { border-color: var(--accent); }
 .inline-controls { display: flex; align-items: center; gap: 8px; }
 .custom-dir-controls { flex: 1; max-width: 380px; }
@@ -1406,7 +1557,8 @@ onBeforeUnmount(() => {
   padding: 3px 9px;
   font-size: 11.5px;
 }
-.num-input { width: 78px; height: 32px; padding: 0 10px; border: 1px solid var(--border-color); border-radius: var(--radius-sm); background: var(--bg-base); color: var(--text-primary); font-size: 13px; }
+.num-input { width: 82px; height: 32px; padding: 0 12px; border: 1px solid var(--border-color); border-radius: var(--radius-pill); background: var(--bg-base); color: var(--text-primary); font-size: 13px; outline: none; }
+.num-input:focus { border-color: var(--accent); }
 .unit { font-size: 12px; color: var(--text-muted); }
 .stepper { display: inline-flex; align-items: center; border: 1px solid var(--border-color); border-radius: var(--radius-pill); overflow: hidden; background: var(--bg-base); }
 .stepper button { width: 34px; height: 32px; border: none; background: transparent; cursor: pointer; font-size: 15px; }
@@ -1415,16 +1567,16 @@ onBeforeUnmount(() => {
 
 .shortcut-list { display: flex; flex-direction: column; gap: 6px; }
 .shortcut-row,
-.gesture-edit-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; border-radius: var(--radius-sm); background: var(--bg-base); font-size: 13px; }
+.gesture-edit-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 12px; border-radius: var(--radius-md); background: var(--bg-base); font-size: 13px; }
 .shortcut-controls { display: flex; align-items: center; gap: 6px; }
 
 .kbd-edit-btn {
   min-width: 118px;
   height: 28px;
-  padding: 0 10px;
+  padding: 0 12px;
   font-family: var(--font-editor);
   font-size: 12px;
-  border-radius: 6px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--border-color);
   background: var(--bg-surface);
   color: var(--text-primary);
@@ -1443,9 +1595,9 @@ onBeforeUnmount(() => {
 .gesture-record-btn {
   min-width: 96px;
   height: 28px;
-  padding: 0 10px;
+  padding: 0 12px;
   border: 1px dashed var(--border-color);
-  border-radius: 6px;
+  border-radius: var(--radius-pill);
   background: var(--bg-surface);
   color: var(--text-primary);
   font-size: 13px;
@@ -1462,9 +1614,9 @@ onBeforeUnmount(() => {
 .seq-input {
   width: 68px;
   height: 28px;
-  padding: 0 8px;
+  padding: 0 10px;
   border: 1px solid var(--border-color);
-  border-radius: 6px;
+  border-radius: var(--radius-pill);
   background: var(--bg-surface);
   color: var(--text-primary);
   font-family: var(--font-editor);
@@ -1475,12 +1627,18 @@ onBeforeUnmount(() => {
 .gesture-action-select {
   flex: 1;
   height: 28px;
-  padding: 0 8px;
+  padding: 0 28px 0 12px;
   border: 1px solid var(--border-color);
-  border-radius: 6px;
+  border-radius: var(--radius-pill);
   background: var(--bg-surface);
   color: var(--text-primary);
   font-size: 12.5px;
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='%238892a6' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  cursor: pointer;
 }
 .row-icon-btn {
   width: 26px;
@@ -1488,7 +1646,7 @@ onBeforeUnmount(() => {
   border: none;
   background: transparent;
   color: var(--text-muted);
-  border-radius: 6px;
+  border-radius: var(--radius-pill);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1497,7 +1655,7 @@ onBeforeUnmount(() => {
 .row-icon-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
 .row-icon-btn.danger:hover { color: var(--danger); }
 
-.shell-detect-box { margin-top: 8px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--bg-base); border: 1px solid var(--border-color); font-size: 12px; display: flex; flex-direction: column; gap: 6px; }
+.shell-detect-box { margin-top: 8px; padding: 10px 12px; border-radius: var(--radius-md); background: var(--bg-base); border: 1px solid var(--border-color); font-size: 12px; display: flex; flex-direction: column; gap: 6px; }
 .shell-detect-title { font-weight: 600; color: var(--text-secondary); }
 .shell-detect-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .sd-name { color: var(--text-primary); }
@@ -1510,7 +1668,7 @@ onBeforeUnmount(() => {
 .about-meta { flex: 1; min-width: 0; }
 .about-title-row { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
 .about-name { font-size: 20px; font-weight: 700; color: var(--text-primary); }
-.version-badge { font-size: 11.5px; font-family: var(--font-editor); padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.version-badge { font-size: 11.5px; font-family: var(--font-editor); padding: 2px 8px; border-radius: var(--radius-pill); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .about-desc { margin: 0; font-size: 12.5px; color: var(--text-muted); line-height: 1.5; }
 
 .about-info-list { display: flex; flex-direction: column; gap: 8px; padding: 12px 16px; border-radius: var(--radius-md); background: var(--bg-base); border: 1px solid var(--border-color); }

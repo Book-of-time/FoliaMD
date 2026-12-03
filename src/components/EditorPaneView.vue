@@ -1416,7 +1416,7 @@ defineExpose({ scrollTop, scrollBottom, openFindBar });
   border: 1px solid var(--border-color);
   background: var(--bg-surface);
   color: var(--text-secondary);
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
   position: relative;
   z-index: 2;
@@ -1454,7 +1454,7 @@ defineExpose({ scrollTop, scrollBottom, openFindBar });
   align-items: center;
   gap: 6px;
   padding: 0 6px 0 11px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   font-size: 12.5px;
   color: var(--text-secondary);
   cursor: pointer;
@@ -1492,7 +1492,7 @@ defineExpose({ scrollTop, scrollBottom, openFindBar });
   font-weight: 600;
   border: 1px solid var(--border-color);
   border-bottom: none;
-  border-radius: 9px 9px 0 0;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
   z-index: 3;
 }
 .tab-curve {
@@ -1523,7 +1523,7 @@ defineExpose({ scrollTop, scrollBottom, openFindBar });
   height: 28px;
   margin-bottom: 4px;
   padding-bottom: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--accent);
 }
 .tab-item.active.split-selected .tab-curve {

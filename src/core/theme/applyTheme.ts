@@ -176,10 +176,11 @@ export function applyThemeToDocument(settings: ThemeSettings): ThemePalette {
 
   const radiusMap = {
     none: { sm: "0px", md: "0px", lg: "0px", pill: "0px" },
-    half: { sm: "4px", md: "6px", lg: "10px", pill: "8px" },
-    full: { sm: "6px", md: "10px", lg: "14px", pill: "9999px" },
+    half: { sm: "6px", md: "6px", lg: "10px", pill: "6px" },
+    full: { sm: "6px", md: "12px", lg: "16px", pill: "9999px" },
   }[settings.borderRadius];
 
+  root.dataset.borderRadius = settings.borderRadius;
   set("--radius-sm", radiusMap.sm);
   set("--radius-md", radiusMap.md);
   set("--radius-lg", radiusMap.lg);

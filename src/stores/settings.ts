@@ -32,6 +32,8 @@ export interface AppSettings extends ThemeSettings {
   imageSubfolderName: string;
   imageCustomAbsPath: string;
   imageGroupByNote: boolean;
+  /** Map from normalized folder path -> template fileName (or "__none__" to explicitly disable inheritance) */
+  folderTemplates: Record<string, string>;
   remoteImageDownloadMode: "manual" | "auto";
   linkInsertFormat: "markdown" | "wikilink";
   mouseGesturesEnabled: boolean;
@@ -89,6 +91,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   imageSubfolderName: "images",
   imageCustomAbsPath: "",
   imageGroupByNote: false,
+  folderTemplates: {},
   remoteImageDownloadMode: "manual",
   linkInsertFormat: "markdown",
   mouseGesturesEnabled: true,
@@ -149,6 +152,7 @@ export const useSettingsStore = defineStore("settings", () => {
       ...DEFAULT_SETTINGS,
       ...sanitized,
       customColors: { ...(partial.customColors ?? {}) },
+      folderTemplates: { ...(partial.folderTemplates ?? {}) },
       customThemes: Array.isArray(partial.customThemes)
         ? partial.customThemes.map((t) => ({ ...t, swatches: [...t.swatches] as ThemePalette["swatches"] }))
         : [],
@@ -252,6 +256,37 @@ export const useSettingsStore = defineStore("settings", () => {
     state.customGestures = cloneDefaultGestures();
   }
 
+  function setFolderTemplate(dirPath: string, templateFileName: string | null) {
+    const next = { ...(state.folderTemplates ?? {}) };
+    const cleanKey = dirPath.replace(/\\/g, "/").replace(/\/+$/, "");
+    // Remove any existing key matching case-insensitively on Windows
+    const normTarget = /^[a-zA-Z]:/.test(cleanKey) ? cleanKey.toLowerCase() : cleanKey;
+    for (const k of Object.keys(next)) {
+      const nk = /^[a-zA-Z]:/.test(k.replace(/\\/g, "/"))
+        ? k.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()
+        : k.replace(/\\/g, "/").replace(/\/+$/, "");
+      if (nk === normTarget) {
+        delete next[k];
+      }
+    }
+    if (templateFileName) {
+      next[dirPath] = templateFileName;
+    }
+    state.folderTemplates = next;
+  }
+
+  function removeTemplateBindings(templateFileName: string) {
+    const next = { ...(state.folderTemplates ?? {}) };
+    let changed = false;
+    for (const [k, v] of Object.entries(next)) {
+      if (v === templateFileName) {
+        delete next[k];
+        changed = true;
+      }
+    }
+    if (changed) state.folderTemplates = next;
+  }
+
   function resetToDefaults() {
     Object.assign(state, {
       ...DEFAULT_SETTINGS,
@@ -259,6 +294,7 @@ export const useSettingsStore = defineStore("settings", () => {
       customThemes: [],
       customShortcuts: {},
       customGestures: cloneDefaultGestures(),
+      folderTemplates: {},
     });
     applyTheme();
     applyLanguage();
@@ -271,6 +307,7 @@ export const useSettingsStore = defineStore("settings", () => {
       customThemes: state.customThemes.map((t) => ({ ...t })),
       customShortcuts: { ...state.customShortcuts },
       customGestures: state.customGestures.map((g) => ({ ...g })),
+      folderTemplates: { ...(state.folderTemplates ?? {}) },
     }),
     () => {
       applyTheme();
@@ -312,6 +349,8 @@ export const useSettingsStore = defineStore("settings", () => {
     addGesture,
     removeGesture,
     resetAllGestures,
+    setFolderTemplate,
+    removeTemplateBindings,
     resetToDefaults,
     ipc,
   };

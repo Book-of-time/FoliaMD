@@ -51,6 +51,10 @@
   --editor-max-width: 880px;
 }
 
+[data-border-radius="none"] .tab-curve {
+  display: none !important;
+}
+
 [data-theme-mode="light"] {
   color-scheme: light;
 }
