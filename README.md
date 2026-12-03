@@ -25,12 +25,16 @@
 ![深色](https://github.mianao.info/https://raw.githubusercontent.com/harry10086/picx-images-hosting/master/folia/深色.webp)
 
 ![双栏浅](https://github.mianao.info/https://raw.githubusercontent.com/harry10086/picx-images-hosting/master/folia/双栏浅.webp)
+
 如果你和我一样，只是信息收集、日常写作、记录、整理和阅读 Markdown 文档，那应该用得上这款轻量笔记软件 **FoliaMD**。
 
-> 虽然说是全平台，实际上 Linux 和 macOS 我都没测过，macOS 我没条件测，Linux 我实在不想测，因为之前测 **RimeTune** 时把我搞累了，不想碰了。
+> [!IMPORTANT]
+> **注意**：虽然 AI 说是全平台，实际上 Linux 和 ~~macOS 我都没测过~~，macOS 我在 x86 虚拟机里测试了一下，Linux 我实在不想测，因为之前测 **RimeTune** 时把我搞累了，不想碰了。
 > 如有需要请自行 AI 去改吧，改完记得 PR 就好，反正我也都是 AI。
 
-![浅色](https://github.mianao.info/https://raw.githubusercontent.com/harry10086/picx-images-hosting/master/folia/浅色.webp)
+![1栏深](https://github.mianao.info/https://raw.githubusercontent.com/harry10086/picx-images-hosting/master/folia/1栏深.webp)
+
+![2栏](https://github.mianao.info/https://raw.githubusercontent.com/harry10086/picx-images-hosting/master/folia/2栏.webp)
 ---
 
 ## 核心特性
