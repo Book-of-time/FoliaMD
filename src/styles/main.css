@@ -131,8 +131,11 @@ select {
   caret-color: var(--accent);
 }
 [data-editor-layout="center"] .cm-scroller {
-  padding-left: 24px;
-  padding-right: 24px;
+  padding-left: 28px;
+  padding-right: 28px;
+}
+[data-editor-layout="center"] .editor-wrapper .cm-gutters {
+  margin-right: 26px;
 }
 [data-editor-layout="center"] .cm-editor .cm-content {
   max-width: var(--editor-max-width);

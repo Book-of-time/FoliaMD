@@ -231,13 +231,16 @@ function jumpToFootnote(footnoteId: string) {
   tabsStore.showToast(t("editor.footnoteNotFound", { id: footnoteId }));
 }
 
-function scrollToLine(lineNumber: number) {
+function scrollToLine(lineNumber: number, yAlign: "center" | "start" = "center") {
   if (!view) return;
   const clamped = Math.max(1, Math.min(lineNumber, view.state.doc.lines));
   const line = view.state.doc.line(clamped);
   view.dispatch({
     selection: { anchor: line.from },
-    effects: EditorView.scrollIntoView(line.from, { y: "center" }),
+    effects: EditorView.scrollIntoView(
+      line.from,
+      yAlign === "start" ? { y: "start", yMargin: 8 } : { y: "center" }
+    ),
   });
   view.focus();
 }
@@ -344,13 +347,15 @@ function updateStickyHeadings() {
     return;
   }
   const scrollTop = view.scrollDOM.scrollTop;
-  if (scrollTop <= 10) {
+  const contentPaddingTop = parseFloat(getComputedStyle(view.contentDOM).paddingTop) || 0;
+  const docViewportTop = scrollTop - contentPaddingTop;
+  if (docViewportTop <= 4) {
     if (stickyHeadings.value.length > 0) stickyHeadings.value = [];
     return;
   }
-  const block = view.lineBlockAtHeight(scrollTop + 4);
+  const block = view.lineBlockAtHeight(docViewportTop + 2);
   const topLine = view.state.doc.lineAt(block.from).number;
-  const effectiveTopLine = block.top < scrollTop - 4 ? topLine + 1 : topLine;
+  const effectiveTopLine = block.top < docViewportTop - 4 ? topLine + 1 : topLine;
   const nextChain = computeStickyHeadingChain(docHeadings.value, effectiveTopLine, 3);
   const prev = stickyHeadings.value;
   if (
@@ -362,7 +367,8 @@ function updateStickyHeadings() {
 }
 
 function handleStickyJump(lineNum: number) {
-  scrollToLine(lineNum);
+  scrollToLine(lineNum, "start");
+  requestAnimationFrame(() => updateStickyHeadings());
 }
 
 function handleStickyToggleFold(lineNum: number) {

@@ -5,8 +5,6 @@ import {
   X,
   Eye,
   Code2,
-  Sun,
-  Moon,
   List,
   Map as MapIcon,
   Paperclip,
@@ -22,8 +20,6 @@ import {
   Image as ImageIcon,
   PanelLeftOpen,
   PanelRight,
-  Minus,
-  Square,
   ChevronLeft,
   ChevronRight,
   ChevronDown,
@@ -35,6 +31,7 @@ import {
   ImageDown,
   Copy,
   RotateCw,
+  MoreHorizontal,
 } from "lucide-vue-next";
 import MarkdownEditor from "./MarkdownEditor.vue";
 import MarkdownPreviewPane from "./MarkdownPreviewPane.vue";
@@ -59,7 +56,7 @@ const props = defineProps<{
   isMacos?: boolean;
   macosTrafficInset?: boolean;
   showExpandSidebarBtn?: boolean;
-  showWindowControls?: boolean;
+  windowControlsInset?: number;
 }>();
 
 const emit = defineEmits<{
@@ -75,11 +72,54 @@ const settings = useSettingsStore();
 const wsStore = useWorkspaceStore();
 
 const editorRef = ref<InstanceType<typeof MarkdownEditor> | null>(null);
+const tabBarRef = ref<HTMLDivElement | null>(null);
 const tabStripRef = ref<HTMLDivElement | null>(null);
 const editorSplitRef = ref<HTMLDivElement | null>(null);
 const headings = ref<HeadingItem[]>([]);
 const cursorInfo = ref({ line: 1, col: 1, words: 0, chars: 0 });
 const editorScrollRatio = ref(0);
+
+// Responsive tab-bar width tracking for graceful toolbar overflow
+const tabBarWidth = ref(900);
+const moreMenuOpen = ref(false);
+const moreMenuPos = reactive({ top: 42, right: 12 });
+let tabBarResizeObserver: ResizeObserver | null = null;
+
+const effectiveBarWidth = computed(() => {
+  const leftInset = (props.macosTrafficInset ? 78 : 0) + (props.showExpandSidebarBtn ? 30 : 0);
+  const rightInset = props.windowControlsInset ?? 0;
+  return Math.max(0, tabBarWidth.value - leftInset - rightInset);
+});
+
+const toolbarTier = computed<"wide" | "medium" | "narrow">(() => {
+  const w = effectiveBarWidth.value;
+  if (w >= 500) return "wide";
+  if (w >= 330) return "medium";
+  return "narrow";
+});
+
+watch(toolbarTier, (tier) => {
+  if (tier === "wide") moreMenuOpen.value = false;
+});
+
+function toggleMoreMenu(e: MouseEvent) {
+  if (moreMenuOpen.value) {
+    moreMenuOpen.value = false;
+    return;
+  }
+  tabListMenuOpen.value = false;
+  exportMenuOpen.value = false;
+  const btn = e.currentTarget as HTMLElement | null;
+  if (btn) {
+    const rect = btn.getBoundingClientRect();
+    const menuWidth = 216;
+    const rawRight = Math.max(8, window.innerWidth - rect.right);
+    const maxRight = Math.max(8, window.innerWidth - menuWidth - 8);
+    moreMenuPos.top = Math.min(window.innerHeight - 40, rect.bottom + 4);
+    moreMenuPos.right = Math.min(rawRight, maxRight);
+  }
+  moreMenuOpen.value = true;
+}
 
 // Independent Source + Preview internal splitter ratio (percentage for left source editor)
 const sourceSplitPct = ref(50);
@@ -160,16 +200,6 @@ async function copyFailedImageUrl(url: string) {
 
 function openFailedImageUrl(url: string) {
   void ipc.openExternalUrl(url).catch(() => window.open(url, "_blank"));
-}
-
-const isDarkAppearance = computed(() => {
-  if (settings.state.appearance === "dark") return true;
-  if (settings.state.appearance === "light") return false;
-  return typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches;
-});
-
-function toggleLightDark() {
-  settings.state.appearance = isDarkAppearance.value ? "light" : "dark";
 }
 
 const isSplitSelectionInThisPane = computed(
@@ -476,24 +506,8 @@ function scrollBottom() {
   editorRef.value?.scrollToBottom();
 }
 
-function winMinimize() {
-  if (!isTauriRuntime()) return;
-  if (settings.state.minimizeToTray) {
-    void ipc.hideToTray();
-  } else {
-    void getCurrentWindow().minimize();
-  }
-}
 function winToggleMaximize() {
   if (isTauriRuntime()) void getCurrentWindow().toggleMaximize();
-}
-function winClose() {
-  if (!isTauriRuntime()) return;
-  if (settings.state.closeToTray) {
-    void ipc.hideToTray();
-  } else {
-    void getCurrentWindow().close();
-  }
 }
 
 watch(
@@ -509,10 +523,23 @@ onMounted(() => {
     stripResizeObserver = new ResizeObserver(() => updateTabOverflow());
     stripResizeObserver.observe(tabStripRef.value);
   }
+  if (tabBarRef.value) {
+    tabBarWidth.value = tabBarRef.value.clientWidth;
+    if (typeof ResizeObserver !== "undefined") {
+      tabBarResizeObserver = new ResizeObserver((entries) => {
+        const w = entries[0]?.contentRect.width;
+        if (typeof w === "number" && w > 0) {
+          tabBarWidth.value = w;
+        }
+      });
+      tabBarResizeObserver.observe(tabBarRef.value);
+    }
+  }
 });
 
 onBeforeUnmount(() => {
   stripResizeObserver?.disconnect();
+  tabBarResizeObserver?.disconnect();
   cleanupTabDragListeners();
   stopSourceSplitResize();
 });
@@ -532,8 +559,13 @@ defineExpose({ scrollTop, scrollBottom, openFindBar });
   >
     <!-- Top Tab Bar (drag-region placed ONLY on empty spacer so tabs & tooltips work reliably) -->
     <div
+      ref="tabBarRef"
       class="tab-bar"
-      :class="{ 'macos-traffic-inset': macosTrafficInset }"
+      :class="{
+        'macos-traffic-inset': macosTrafficInset,
+        'is-narrow': toolbarTier === 'narrow',
+      }"
+      :style="windowControlsInset ? { paddingRight: `${windowControlsInset + 6}px` } : undefined"
       @dblclick.self="winToggleMaximize"
     >
       <button
@@ -720,7 +752,7 @@ defineExpose({ scrollTop, scrollBottom, openFindBar });
         </div>
       </div>
 
-      <!-- Pane Toolbar: Editor Mode + Independent Source-Preview Split + Workspace Multi-Column Split -->
+      <!-- Pane Toolbar: Responsive tiers (wide / medium / narrow) so tabs & buttons never clip -->
       <div class="pane-toolbar">
         <template v-if="activeTab && activeTab.kind === 'markdown'">
           <button
@@ -733,7 +765,7 @@ defineExpose({ scrollTop, scrollBottom, openFindBar });
             <Code2 v-else :size="15" />
           </button>
           <button
-            v-if="activeTab.editMode === 'source' && !activeTab.isLarge"
+            v-if="toolbarTier === 'wide' && activeTab.editMode === 'source' && !activeTab.isLarge"
             class="tb-btn"
             :class="{ active: settings.state.showSourcePreview }"
             @click="settings.state.showSourcePreview = !settings.state.showSourcePreview"
@@ -742,6 +774,7 @@ defineExpose({ scrollTop, scrollBottom, openFindBar });
             <PanelRight :size="15" />
           </button>
           <button
+            v-if="toolbarTier !== 'narrow'"
             class="tb-btn"
             :class="{ active: settings.state.showOutline }"
             @click="settings.state.showOutline = !settings.state.showOutline"
@@ -750,6 +783,7 @@ defineExpose({ scrollTop, scrollBottom, openFindBar });
             <List :size="15" />
           </button>
           <button
+            v-if="toolbarTier !== 'narrow'"
             class="tb-btn"
             :class="{ active: settings.state.showMinimap }"
             @click="settings.state.showMinimap = !settings.state.showMinimap"
@@ -757,74 +791,76 @@ defineExpose({ scrollTop, scrollBottom, openFindBar });
           >
             <MapIcon :size="15" />
           </button>
-          <button
-            v-if="!activeTab.isVirtual"
-            class="tb-btn tb-remote-img-btn"
-            :class="{ 'has-remote': remoteImageCount > 0, 'is-busy': isDownloadingRemoteImages }"
-            :disabled="isDownloadingRemoteImages"
-            @click="handleDownloadRemoteImages"
-            :data-tip="
-              isDownloadingRemoteImages
-                ? t('editor.downloadingImagesTip')
-                : remoteImageCount > 0
-                  ? t('editor.downloadImagesCountTip', { count: remoteImageCount })
-                  : t('editor.downloadImagesTip')
-            "
-          >
-            <ImageDown :size="15" />
-            <span v-if="remoteImageCount > 0 && !isDownloadingRemoteImages" class="tb-remote-dot" />
-          </button>
-          <button
-            v-if="!activeTab.isVirtual"
-            class="tb-btn"
-            :class="{ active: settings.state.showAttachmentsBar }"
-            @click="settings.state.showAttachmentsBar = !settings.state.showAttachmentsBar"
-            :data-tip="t('editor.attachmentsTip')"
-          >
-            <Paperclip :size="15" />
-          </button>
-          <button
-            v-if="!activeTab.isVirtual"
-            class="tb-btn"
-            @click="tabsStore.openHistoryModal(activeTab.id)"
-            :data-tip="t('editor.historyTip')"
-          >
-            <HistoryIcon :size="15" />
-          </button>
-          <div class="export-dropdown-wrap">
+          <template v-if="toolbarTier === 'wide'">
             <button
-              class="tb-btn"
-              :class="{ active: exportMenuOpen }"
-              @click.stop="exportMenuOpen = !exportMenuOpen; tabListMenuOpen = false"
-              :data-tip="t('editor.exportMenuTip')"
+              v-if="!activeTab.isVirtual"
+              class="tb-btn tb-remote-img-btn"
+              :class="{ 'has-remote': remoteImageCount > 0, 'is-busy': isDownloadingRemoteImages }"
+              :disabled="isDownloadingRemoteImages"
+              @click="handleDownloadRemoteImages"
+              :data-tip="
+                isDownloadingRemoteImages
+                  ? t('editor.downloadingImagesTip')
+                  : remoteImageCount > 0
+                    ? t('editor.downloadImagesCountTip', { count: remoteImageCount })
+                    : t('editor.downloadImagesTip')
+              "
             >
-              <Download :size="15" />
+              <ImageDown :size="15" />
+              <span v-if="remoteImageCount > 0 && !isDownloadingRemoteImages" class="tb-remote-dot" />
             </button>
-            <div v-if="exportMenuOpen" class="tab-dropdown-backdrop" @click="exportMenuOpen = false" />
-            <div v-if="exportMenuOpen" class="export-dropdown-menu" @click.stop>
+            <button
+              v-if="!activeTab.isVirtual"
+              class="tb-btn"
+              :class="{ active: settings.state.showAttachmentsBar }"
+              @click="settings.state.showAttachmentsBar = !settings.state.showAttachmentsBar"
+              :data-tip="t('editor.attachmentsTip')"
+            >
+              <Paperclip :size="15" />
+            </button>
+            <button
+              v-if="!activeTab.isVirtual"
+              class="tb-btn"
+              @click="tabsStore.openHistoryModal(activeTab.id)"
+              :data-tip="t('editor.historyTip')"
+            >
+              <HistoryIcon :size="15" />
+            </button>
+            <div class="export-dropdown-wrap">
               <button
-                class="export-menu-item"
-                @click="exportMenuOpen = false; emit('export-html', activeTab.id)"
+                class="tb-btn"
+                :class="{ active: exportMenuOpen }"
+                @click.stop="exportMenuOpen = !exportMenuOpen; tabListMenuOpen = false; moreMenuOpen = false"
+                :data-tip="t('editor.exportMenuTip')"
               >
-                <Download :size="14" />
-                <span>{{ t("editor.exportHtmlItem") }}</span>
+                <Download :size="15" />
               </button>
-              <button
-                class="export-menu-item"
-                @click="exportMenuOpen = false; emit('export-pdf', activeTab.id)"
-              >
-                <Printer :size="14" />
-                <span>{{ t("editor.exportPdfItem") }}</span>
-              </button>
-              <button
-                class="export-menu-item"
-                @click="exportMenuOpen = false; emit('export-word', activeTab.id)"
-              >
-                <FileText :size="14" />
-                <span>{{ t("editor.exportWordItem") }}</span>
-              </button>
+              <div v-if="exportMenuOpen" class="tab-dropdown-backdrop" @click="exportMenuOpen = false" />
+              <div v-if="exportMenuOpen" class="export-dropdown-menu" @click.stop>
+                <button
+                  class="export-menu-item"
+                  @click="exportMenuOpen = false; emit('export-html', activeTab.id)"
+                >
+                  <Download :size="14" />
+                  <span>{{ t("editor.exportHtmlItem") }}</span>
+                </button>
+                <button
+                  class="export-menu-item"
+                  @click="exportMenuOpen = false; emit('export-pdf', activeTab.id)"
+                >
+                  <Printer :size="14" />
+                  <span>{{ t("editor.exportPdfItem") }}</span>
+                </button>
+                <button
+                  class="export-menu-item"
+                  @click="exportMenuOpen = false; emit('export-word', activeTab.id)"
+                >
+                  <FileText :size="14" />
+                  <span>{{ t("editor.exportWordItem") }}</span>
+                </button>
+              </div>
             </div>
-          </div>
+          </template>
         </template>
 
         <template v-else-if="activeTab && activeTab.kind === 'html'">
@@ -837,26 +873,29 @@ defineExpose({ scrollTop, scrollBottom, openFindBar });
             <Eye v-if="activeTab.editMode === 'live'" :size="15" />
             <Code2 v-else :size="15" />
           </button>
-          <button
-            v-if="activeTab.editMode === 'source'"
-            class="tb-btn"
-            :class="{ active: settings.state.showMinimap }"
-            @click="settings.state.showMinimap = !settings.state.showMinimap"
-            :data-tip="t('editor.minimapTip')"
-          >
-            <MapIcon :size="15" />
-          </button>
-          <button
-            class="tb-btn"
-            @click="ipc.openSystemPath(activeTab.path)"
-            :data-tip="t('editor.openInBrowserTip')"
-          >
-            <ExternalLink :size="14" />
-          </button>
+          <template v-if="toolbarTier === 'wide'">
+            <button
+              v-if="activeTab.editMode === 'source'"
+              class="tb-btn"
+              :class="{ active: settings.state.showMinimap }"
+              @click="settings.state.showMinimap = !settings.state.showMinimap"
+              :data-tip="t('editor.minimapTip')"
+            >
+              <MapIcon :size="15" />
+            </button>
+            <button
+              class="tb-btn"
+              @click="ipc.openSystemPath(activeTab.path)"
+              :data-tip="t('editor.openInBrowserTip')"
+            >
+              <ExternalLink :size="14" />
+            </button>
+          </template>
         </template>
 
         <template v-else-if="activeTab && activeTab.kind === 'other'">
           <button
+            v-if="toolbarTier !== 'narrow'"
             class="tb-btn"
             :class="{ active: settings.state.showMinimap }"
             @click="settings.state.showMinimap = !settings.state.showMinimap"
@@ -865,7 +904,7 @@ defineExpose({ scrollTop, scrollBottom, openFindBar });
             <MapIcon :size="15" />
           </button>
           <button
-            v-if="!activeTab.isVirtual"
+            v-if="toolbarTier === 'wide' && !activeTab.isVirtual"
             class="tb-btn"
             @click="tabsStore.openHistoryModal(activeTab.id)"
             :data-tip="t('editor.historyTip')"
@@ -874,37 +913,55 @@ defineExpose({ scrollTop, scrollBottom, openFindBar });
           </button>
         </template>
 
-        <div class="tb-sep" />
+        <template v-if="toolbarTier === 'wide'">
+          <div class="tb-sep" />
+          <button
+            class="tb-btn"
+            :class="{ active: tabsStore.splitDirection === 'vertical' }"
+            @click="tabsStore.toggleSplit('vertical')"
+            :data-tip="
+              tabsStore.panes.length === 1
+                ? t('editor.splitVert1')
+                : tabsStore.panes.length === 2 && tabsStore.splitDirection === 'vertical'
+                  ? t('editor.splitVert2')
+                  : t('editor.splitVertReset')
+            "
+          >
+            <Columns2 :size="15" />
+          </button>
+          <button
+            class="tb-btn"
+            :class="{ active: tabsStore.splitDirection === 'horizontal' }"
+            @click="tabsStore.toggleSplit('horizontal')"
+            :data-tip="
+              tabsStore.panes.length === 1
+                ? t('editor.splitHoriz1')
+                : tabsStore.panes.length === 2 && tabsStore.splitDirection === 'horizontal'
+                  ? t('editor.splitHoriz2')
+                  : tabsStore.splitDirection === 'horizontal'
+                    ? t('editor.splitHorizReset')
+                    : t('editor.splitHorizSwitch')
+            "
+          >
+            <Rows2 :size="15" />
+          </button>
+        </template>
+
+        <!-- Overflow "More Tools" button when pane is medium/narrow -->
         <button
-          class="tb-btn"
-          :class="{ active: tabsStore.splitDirection === 'vertical' }"
-          @click="tabsStore.toggleSplit('vertical')"
-          :data-tip="
-            tabsStore.panes.length === 1
-              ? t('editor.splitVert1')
-              : tabsStore.panes.length === 2 && tabsStore.splitDirection === 'vertical'
-                ? t('editor.splitVert2')
-                : t('editor.splitVertReset')
-          "
+          v-if="toolbarTier !== 'wide'"
+          class="tb-btn tb-more-btn"
+          :class="{ active: moreMenuOpen }"
+          @click.stop="toggleMoreMenu($event)"
+          :data-tip="t('editor.moreToolsTip')"
         >
-          <Columns2 :size="15" />
+          <MoreHorizontal :size="15" />
+          <span
+            v-if="activeTab?.kind === 'markdown' && !activeTab.isVirtual && remoteImageCount > 0 && !isDownloadingRemoteImages"
+            class="tb-remote-dot"
+          />
         </button>
-        <button
-          class="tb-btn"
-          :class="{ active: tabsStore.splitDirection === 'horizontal' }"
-          @click="tabsStore.toggleSplit('horizontal')"
-          :data-tip="
-            tabsStore.panes.length === 1
-              ? t('editor.splitHoriz1')
-              : tabsStore.panes.length === 2 && tabsStore.splitDirection === 'horizontal'
-                ? t('editor.splitHoriz2')
-                : tabsStore.splitDirection === 'horizontal'
-                  ? t('editor.splitHorizReset')
-                  : t('editor.splitHorizSwitch')
-          "
-        >
-          <Rows2 :size="15" />
-        </button>
+
         <button
           v-if="tabsStore.panes.length > 1"
           class="tb-btn"
@@ -913,42 +970,165 @@ defineExpose({ scrollTop, scrollBottom, openFindBar });
         >
           <X :size="15" />
         </button>
-
-        <template v-if="showWindowControls">
-          <div class="tb-sep" />
-          <button
-            class="tb-btn"
-            @click="toggleLightDark"
-            :data-tip="isDarkAppearance ? t('editor.darkModeTip') : t('editor.lightModeTip')"
-          >
-            <Sun v-if="isDarkAppearance" :size="15" />
-            <Moon v-else :size="15" />
-          </button>
-          <template v-if="!isMacos">
-            <div class="tb-sep" />
-            <div class="win-controls">
-              <button
-                class="win-btn"
-                @click="winMinimize"
-                :data-tip="settings.state.minimizeToTray ? t('editor.winMinTrayTip') : t('editor.winMinTip')"
-              >
-                <Minus :size="14" />
-              </button>
-              <button class="win-btn" @click="winToggleMaximize" :data-tip="t('editor.winMaxTip')">
-                <Square :size="12" />
-              </button>
-              <button
-                class="win-btn win-close"
-                @click="winClose"
-                :data-tip="settings.state.closeToTray ? t('editor.winMinTrayTip') : t('editor.winCloseTip')"
-              >
-                <X :size="14" />
-              </button>
-            </div>
-          </template>
-        </template>
       </div>
     </div>
+
+    <!-- Teleported Overflow Tools Menu (never clipped by narrow pane overflow:hidden) -->
+    <Teleport to="body">
+      <div v-if="moreMenuOpen" class="tab-dropdown-backdrop" @click="moreMenuOpen = false" />
+      <div
+        v-if="moreMenuOpen"
+        class="more-tools-menu"
+        :style="{ top: `${moreMenuPos.top}px`, right: `${moreMenuPos.right}px` }"
+        @click.stop
+      >
+        <template v-if="activeTab && activeTab.kind === 'markdown'">
+          <button
+            v-if="activeTab.editMode === 'source' && !activeTab.isLarge"
+            class="more-menu-item"
+            :class="{ active: settings.state.showSourcePreview }"
+            @click="settings.state.showSourcePreview = !settings.state.showSourcePreview; moreMenuOpen = false"
+          >
+            <PanelRight :size="14" />
+            <span class="more-item-label">{{ t("editor.menuSourcePreview") }}</span>
+            <Check v-if="settings.state.showSourcePreview" :size="13" class="more-item-check" />
+          </button>
+          <button
+            v-if="toolbarTier === 'narrow'"
+            class="more-menu-item"
+            :class="{ active: settings.state.showOutline }"
+            @click="settings.state.showOutline = !settings.state.showOutline; moreMenuOpen = false"
+          >
+            <List :size="14" />
+            <span class="more-item-label">{{ t("editor.menuOutline") }}</span>
+            <Check v-if="settings.state.showOutline" :size="13" class="more-item-check" />
+          </button>
+          <button
+            v-if="toolbarTier === 'narrow'"
+            class="more-menu-item"
+            :class="{ active: settings.state.showMinimap }"
+            @click="settings.state.showMinimap = !settings.state.showMinimap; moreMenuOpen = false"
+          >
+            <MapIcon :size="14" />
+            <span class="more-item-label">{{ t("editor.menuMinimap") }}</span>
+            <Check v-if="settings.state.showMinimap" :size="13" class="more-item-check" />
+          </button>
+          <button
+            v-if="!activeTab.isVirtual"
+            class="more-menu-item"
+            :disabled="isDownloadingRemoteImages"
+            @click="moreMenuOpen = false; handleDownloadRemoteImages()"
+          >
+            <ImageDown :size="14" />
+            <span class="more-item-label">{{ t("editor.menuDownloadImages") }}</span>
+            <span v-if="remoteImageCount > 0" class="more-item-badge">{{ remoteImageCount }}</span>
+          </button>
+          <button
+            v-if="!activeTab.isVirtual"
+            class="more-menu-item"
+            :class="{ active: settings.state.showAttachmentsBar }"
+            @click="settings.state.showAttachmentsBar = !settings.state.showAttachmentsBar; moreMenuOpen = false"
+          >
+            <Paperclip :size="14" />
+            <span class="more-item-label">{{ t("editor.menuAttachments") }}</span>
+            <Check v-if="settings.state.showAttachmentsBar" :size="13" class="more-item-check" />
+          </button>
+          <button
+            v-if="!activeTab.isVirtual"
+            class="more-menu-item"
+            @click="moreMenuOpen = false; tabsStore.openHistoryModal(activeTab.id)"
+          >
+            <HistoryIcon :size="14" />
+            <span class="more-item-label">{{ t("editor.menuHistory") }}</span>
+          </button>
+          <div class="more-menu-sep" />
+          <button
+            class="more-menu-item"
+            @click="moreMenuOpen = false; emit('export-html', activeTab.id)"
+          >
+            <Download :size="14" />
+            <span class="more-item-label">{{ t("editor.exportHtmlItem") }}</span>
+          </button>
+          <button
+            class="more-menu-item"
+            @click="moreMenuOpen = false; emit('export-pdf', activeTab.id)"
+          >
+            <Printer :size="14" />
+            <span class="more-item-label">{{ t("editor.exportPdfItem") }}</span>
+          </button>
+          <button
+            class="more-menu-item"
+            @click="moreMenuOpen = false; emit('export-word', activeTab.id)"
+          >
+            <FileText :size="14" />
+            <span class="more-item-label">{{ t("editor.exportWordItem") }}</span>
+          </button>
+          <div class="more-menu-sep" />
+        </template>
+
+        <template v-else-if="activeTab && activeTab.kind === 'html'">
+          <button
+            v-if="activeTab.editMode === 'source'"
+            class="more-menu-item"
+            :class="{ active: settings.state.showMinimap }"
+            @click="settings.state.showMinimap = !settings.state.showMinimap; moreMenuOpen = false"
+          >
+            <MapIcon :size="14" />
+            <span class="more-item-label">{{ t("editor.menuMinimap") }}</span>
+            <Check v-if="settings.state.showMinimap" :size="13" class="more-item-check" />
+          </button>
+          <button
+            class="more-menu-item"
+            @click="moreMenuOpen = false; ipc.openSystemPath(activeTab.path)"
+          >
+            <ExternalLink :size="14" />
+            <span class="more-item-label">{{ t("editor.openInBrowserTip") }}</span>
+          </button>
+          <div class="more-menu-sep" />
+        </template>
+
+        <template v-else-if="activeTab && activeTab.kind === 'other'">
+          <button
+            v-if="toolbarTier === 'narrow'"
+            class="more-menu-item"
+            :class="{ active: settings.state.showMinimap }"
+            @click="settings.state.showMinimap = !settings.state.showMinimap; moreMenuOpen = false"
+          >
+            <MapIcon :size="14" />
+            <span class="more-item-label">{{ t("editor.menuMinimap") }}</span>
+            <Check v-if="settings.state.showMinimap" :size="13" class="more-item-check" />
+          </button>
+          <button
+            v-if="!activeTab.isVirtual"
+            class="more-menu-item"
+            @click="moreMenuOpen = false; tabsStore.openHistoryModal(activeTab.id)"
+          >
+            <HistoryIcon :size="14" />
+            <span class="more-item-label">{{ t("editor.menuHistory") }}</span>
+          </button>
+          <div class="more-menu-sep" />
+        </template>
+
+        <button
+          class="more-menu-item"
+          :class="{ active: tabsStore.splitDirection === 'vertical' }"
+          @click="moreMenuOpen = false; tabsStore.toggleSplit('vertical')"
+        >
+          <Columns2 :size="14" />
+          <span class="more-item-label">{{ t("editor.menuSplitVert") }}</span>
+          <Check v-if="tabsStore.splitDirection === 'vertical'" :size="13" class="more-item-check" />
+        </button>
+        <button
+          class="more-menu-item"
+          :class="{ active: tabsStore.splitDirection === 'horizontal' }"
+          @click="moreMenuOpen = false; tabsStore.toggleSplit('horizontal')"
+        >
+          <Rows2 :size="14" />
+          <span class="more-item-label">{{ t("editor.menuSplitHoriz") }}</span>
+          <Check v-if="tabsStore.splitDirection === 'horizontal'" :size="13" class="more-item-check" />
+        </button>
+      </div>
+    </Teleport>
 
     <!-- External Modification / Deletion Conflict Banner -->
     <div v-if="activeTab?.externalConflict" class="conflict-banner">
@@ -1381,6 +1561,21 @@ defineExpose({ scrollTop, scrollBottom, openFindBar });
 .tab-bar.macos-traffic-inset {
   padding-left: 78px;
 }
+.tab-bar.is-narrow {
+  gap: 2px;
+}
+.tab-bar.is-narrow .tab-strip {
+  padding: 0 4px;
+}
+.tab-bar.is-narrow .tab-item {
+  min-width: 56px;
+  max-width: 145px;
+  padding: 0 4px 0 8px;
+  gap: 4px;
+}
+.tab-bar.is-narrow .tab-drag-spacer {
+  min-width: 4px;
+}
 /* Bottom hairline rendered as a layer under .tab-strip so the active Chrome tab seamlessly covers it */
 .tab-bar::after {
   content: "";
@@ -1723,14 +1918,76 @@ defineExpose({ scrollTop, scrollBottom, openFindBar });
   white-space: nowrap;
 }
 .export-menu-item:hover { background: var(--bg-hover); color: var(--accent); }
-.tb-btn { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; border: none; background: transparent; color: var(--text-secondary); border-radius: var(--radius-sm); cursor: pointer; }
+.tb-btn { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; border: none; background: transparent; color: var(--text-secondary); border-radius: var(--radius-sm); cursor: pointer; flex-shrink: 0; }
 .tb-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
 .tb-btn.active { background: var(--accent-soft); color: var(--accent); }
-.tb-sep { width: 1px; height: 16px; background: var(--border-color); margin: 0 4px; }
-.win-controls { display: inline-flex; align-items: center; margin-left: 2px; }
-.win-btn { width: 32px; height: 30px; display: inline-flex; align-items: center; justify-content: center; border: none; background: transparent; color: var(--text-secondary); border-radius: var(--radius-sm); cursor: pointer; }
-.win-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
-.win-btn.win-close:hover { background: #dc2626; color: #ffffff; }
+.tb-more-btn { position: relative; }
+.tb-sep { width: 1px; height: 16px; background: var(--border-color); margin: 0 4px; flex-shrink: 0; }
+
+.more-tools-menu {
+  position: fixed;
+  min-width: 204px;
+  max-height: calc(100vh - 64px);
+  overflow-y: auto;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  padding: 5px;
+  z-index: 2650;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.more-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  text-align: left;
+  white-space: nowrap;
+}
+.more-menu-item:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--accent);
+}
+.more-menu-item.active {
+  color: var(--accent);
+  font-weight: 600;
+}
+.more-menu-item:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.more-item-label {
+  flex: 1;
+}
+.more-item-check {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.more-item-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 0 6px;
+  height: 18px;
+  line-height: 18px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.more-menu-sep {
+  height: 1px;
+  background: var(--border-color);
+  margin: 3px 6px;
+}
 
 .conflict-banner { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 8px 14px; background: rgba(217, 119, 6, 0.12); border-bottom: 1px solid rgba(217, 119, 6, 0.35); color: var(--text-primary); font-size: 12.5px; }
 .conflict-msg { display: flex; align-items: center; gap: 7px; }

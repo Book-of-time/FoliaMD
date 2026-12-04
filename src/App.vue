@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { RotateCcw, X } from "lucide-vue-next";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { RotateCcw, X, Sun, Moon, Minus, Square } from "lucide-vue-next";
 import Sidebar from "@/components/Sidebar.vue";
 import EditorPaneView from "@/components/EditorPaneView.vue";
 import SettingsModal from "@/components/SettingsModal.vue";
@@ -128,15 +128,61 @@ function startPaneResize(dividerIdx: number, e: MouseEvent) {
   window.addEventListener("mouseup", stopPaneResize);
 }
 
+const isDarkAppearance = computed(() => {
+  if (settings.state.appearance === "dark") return true;
+  if (settings.state.appearance === "light") return false;
+  return typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches;
+});
+
+function toggleLightDark() {
+  settings.state.appearance = isDarkAppearance.value ? "light" : "dark";
+}
+
+function winMinimize() {
+  if (!isTauriRuntime()) return;
+  if (settings.state.minimizeToTray) {
+    void ipc.hideToTray();
+  } else {
+    void getCurrentWindow().minimize();
+  }
+}
+
+function winToggleMaximize() {
+  if (isTauriRuntime()) void getCurrentWindow().toggleMaximize();
+}
+
+function winClose() {
+  if (!isTauriRuntime()) return;
+  if (settings.state.closeToTray) {
+    void ipc.hideToTray();
+  } else {
+    void getCurrentWindow().close();
+  }
+}
+
+// Width reserved on the top-right pane's tab-bar for the pinned global window controls bar
+const globalWindowControlsWidth = computed(() => (isMacOs ? 46 : 156));
+
 function onPaneResizeMove(e: MouseEvent) {
   if (!isResizingPanes.value || resizePaneIdx < 0) return;
   const isHoriz = tabsStore.splitDirection === "horizontal";
   const curPos = isHoriz ? e.clientY : e.clientX;
   const deltaPct = ((curPos - resizeStartPos) / resizeContainerTotal) * 100;
 
-  const minPct = 15;
   const combined = resizeStartA + resizeStartB;
-  const nextA = Math.max(minPct, Math.min(combined - minPct, resizeStartA + deltaPct));
+  const isLastB = resizePaneIdx + 1 === tabsStore.panes.length - 1;
+  const leftHasTraffic =
+    !isHoriz &&
+    isMacOs &&
+    !isWindowFullscreen.value &&
+    (!sidebarVisible.value || settings.state.sidebarAutoHide) &&
+    resizePaneIdx === 0;
+  const minPxA = isHoriz ? 120 : leftHasTraffic ? 260 : 220;
+  const minPxB = isHoriz ? 120 : isLastB ? (isMacOs ? 240 : 320) : 220;
+  const minPctA = Math.min(combined * 0.45, Math.max(12, (minPxA / resizeContainerTotal) * 100));
+  const minPctB = Math.min(combined * 0.45, Math.max(12, (minPxB / resizeContainerTotal) * 100));
+
+  const nextA = Math.max(minPctA, Math.min(combined - minPctB, resizeStartA + deltaPct));
   const nextB = combined - nextA;
 
   const next = [...paneSizes.value];
@@ -832,10 +878,12 @@ onBeforeUnmount(() => {
               :is-macos="isMacOs"
               :macos-traffic-inset="isMacOs && !isWindowFullscreen && (!sidebarVisible || settings.state.sidebarAutoHide) && idx === 0"
               :show-expand-sidebar-btn="(!sidebarVisible || settings.state.sidebarAutoHide) && idx === 0"
-              :show-window-controls="
-                tabsStore.splitDirection === 'horizontal'
+              :window-controls-inset="
+                (tabsStore.splitDirection === 'horizontal'
                   ? idx === 0
-                  : idx === tabsStore.panes.length - 1
+                  : idx === tabsStore.panes.length - 1)
+                  ? globalWindowControlsWidth
+                  : 0
               "
               @expand-sidebar="
                 sidebarVisible = true;
@@ -856,6 +904,41 @@ onBeforeUnmount(() => {
             @dblclick="resetPaneSizes"
           />
         </template>
+
+        <!-- Pinned Global Window Controls (Theme Toggle + Win/Linux Window Buttons): never pushed off-screen when resizing panes -->
+        <div class="global-window-controls" :class="{ 'is-macos': isMacOs }">
+          <div class="gwc-sep" />
+          <button
+            class="gwc-tb-btn"
+            @click="toggleLightDark"
+            :data-tip="isDarkAppearance ? t('editor.darkModeTip') : t('editor.lightModeTip')"
+          >
+            <Sun v-if="isDarkAppearance" :size="15" />
+            <Moon v-else :size="15" />
+          </button>
+          <template v-if="!isMacOs">
+            <div class="gwc-sep" />
+            <div class="gwc-win-btns">
+              <button
+                class="gwc-win-btn"
+                @click="winMinimize"
+                :data-tip="settings.state.minimizeToTray ? t('editor.winMinTrayTip') : t('editor.winMinTip')"
+              >
+                <Minus :size="14" />
+              </button>
+              <button class="gwc-win-btn" @click="winToggleMaximize" :data-tip="t('editor.winMaxTip')">
+                <Square :size="12" />
+              </button>
+              <button
+                class="gwc-win-btn gwc-win-close"
+                @click="winClose"
+                :data-tip="settings.state.closeToTray ? t('editor.winMinTrayTip') : t('editor.winCloseTip')"
+              >
+                <X :size="14" />
+              </button>
+            </div>
+          </template>
+        </div>
       </main>
     </div>
 
@@ -1005,6 +1088,82 @@ onBeforeUnmount(() => {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+  position: relative;
+}
+.global-window-controls {
+  position: absolute;
+  top: 0;
+  right: 0;
+  height: 38px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 6px 0 4px;
+  background: var(--bg-base);
+  z-index: 40;
+  user-select: none;
+}
+.global-window-controls.is-macos {
+  padding: 0 8px 0 4px;
+}
+.global-window-controls::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--border-color);
+  pointer-events: none;
+}
+.gwc-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--border-color);
+  margin: 0 4px;
+  flex-shrink: 0;
+}
+.gwc-tb-btn {
+  width: 26px;
+  height: 26px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.gwc-tb-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.gwc-win-btns {
+  display: flex;
+  align-items: center;
+  height: 100%;
+  margin-right: -6px;
+}
+.gwc-win-btn {
+  width: 34px;
+  height: 38px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.gwc-win-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.gwc-win-close:hover {
+  background: #e11d48;
+  color: #fff;
 }
 .panes-container.split-vertical {
   flex-direction: row;
