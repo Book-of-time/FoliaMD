@@ -174,7 +174,21 @@ select {
 }
 .cm-selectionBackground,
 .cm-editor.cm-focused .cm-selectionBackground {
-  background: color-mix(in srgb, var(--accent) 22%, transparent) !important;
+  background: color-mix(in srgb, var(--accent) 34%, transparent) !important;
+}
+[data-theme-mode="dark"] .cm-selectionBackground,
+[data-theme-mode="dark"] .cm-editor.cm-focused .cm-selectionBackground {
+  background: color-mix(in srgb, var(--accent) 42%, transparent) !important;
+}
+/* Identical-occurrence match highlight (deliberately softer/dimmer than active selection) */
+.cm-selectionMatch {
+  background-color: color-mix(in srgb, var(--accent) 11%, transparent) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent);
+  border-radius: 3px;
+}
+[data-theme-mode="dark"] .cm-selectionMatch {
+  background-color: color-mix(in srgb, var(--accent) 14%, transparent) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent);
 }
 
 /* Custom Find & Replace in-editor match highlights */
@@ -335,43 +349,70 @@ select {
   opacity: 1;
   border-bottom-style: dashed;
 }
+/* Keep padding-left untouched (default 6px) on all .cm-line elements so CodeMirror 6's
+ * drawSelection() (`content.querySelector('.cm-line')`) never miscalculates wrapped-line
+ * selection left offsets when a blockquote or callout is the first visible line in viewport.
+ * Outer nested quote bars are drawn via ::before so every bar stays crisp 3px wide. */
 .cm-md-quote-line {
-  border-left: none;
+  position: relative;
+  border-left: 3px solid var(--md-quote-bar);
+  margin-left: 4px;
   padding-top: 3px;
   padding-bottom: 3px;
-  padding-left: 16px !important;
   padding-right: 12px !important;
   color: var(--text-secondary);
-  background-image: linear-gradient(
-    to right,
-    var(--md-quote-bar) 0 3px,
-    color-mix(in srgb, var(--md-quote-bar) 8%, transparent) 3px 100%
-  );
+  background: color-mix(in srgb, var(--md-quote-bar) 8%, transparent);
 }
 .cm-md-quote-d2 {
-  padding-left: 34px !important;
+  margin-left: 22px;
+  background: color-mix(in srgb, var(--md-quote-bar) 14%, transparent);
+}
+.cm-md-quote-d2::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -21px;
+  width: 18px;
+  pointer-events: none;
   background-image: linear-gradient(
     to right,
     var(--md-quote-bar) 0 3px,
-    color-mix(in srgb, var(--md-quote-bar) 8%, transparent) 3px 18px,
-    var(--md-quote-bar) 18px 21px,
-    color-mix(in srgb, var(--md-quote-bar) 14%, transparent) 21px 100%
+    color-mix(in srgb, var(--md-quote-bar) 8%, transparent) 3px 18px
   );
 }
 .cm-md-quote-d3 {
-  padding-left: 52px !important;
+  margin-left: 40px;
+  background: color-mix(in srgb, var(--md-quote-bar) 20%, transparent);
+}
+.cm-md-quote-d3::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -39px;
+  width: 36px;
+  pointer-events: none;
   background-image: linear-gradient(
     to right,
     var(--md-quote-bar) 0 3px,
     color-mix(in srgb, var(--md-quote-bar) 8%, transparent) 3px 18px,
     var(--md-quote-bar) 18px 21px,
-    color-mix(in srgb, var(--md-quote-bar) 14%, transparent) 21px 36px,
-    var(--md-quote-bar) 36px 39px,
-    color-mix(in srgb, var(--md-quote-bar) 20%, transparent) 39px 100%
+    color-mix(in srgb, var(--md-quote-bar) 14%, transparent) 21px 36px
   );
 }
 .cm-md-quote-d4 {
-  padding-left: 70px !important;
+  margin-left: 58px;
+  background: color-mix(in srgb, var(--md-quote-bar) 26%, transparent);
+}
+.cm-md-quote-d4::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -57px;
+  width: 54px;
+  pointer-events: none;
   background-image: linear-gradient(
     to right,
     var(--md-quote-bar) 0 3px,
@@ -379,13 +420,21 @@ select {
     var(--md-quote-bar) 18px 21px,
     color-mix(in srgb, var(--md-quote-bar) 14%, transparent) 21px 36px,
     var(--md-quote-bar) 36px 39px,
-    color-mix(in srgb, var(--md-quote-bar) 20%, transparent) 39px 54px,
-    var(--md-quote-bar) 54px 57px,
-    color-mix(in srgb, var(--md-quote-bar) 26%, transparent) 57px 100%
+    color-mix(in srgb, var(--md-quote-bar) 20%, transparent) 39px 54px
   );
 }
 .cm-md-quote-d5 {
-  padding-left: 88px !important;
+  margin-left: 76px;
+  background: color-mix(in srgb, var(--md-quote-bar) 32%, transparent);
+}
+.cm-md-quote-d5::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -75px;
+  width: 72px;
+  pointer-events: none;
   background-image: linear-gradient(
     to right,
     var(--md-quote-bar) 0 3px,
@@ -395,9 +444,7 @@ select {
     var(--md-quote-bar) 36px 39px,
     color-mix(in srgb, var(--md-quote-bar) 20%, transparent) 39px 54px,
     var(--md-quote-bar) 54px 57px,
-    color-mix(in srgb, var(--md-quote-bar) 26%, transparent) 57px 72px,
-    var(--md-quote-bar) 72px 75px,
-    color-mix(in srgb, var(--md-quote-bar) 32%, transparent) 75px 100%
+    color-mix(in srgb, var(--md-quote-bar) 26%, transparent) 57px 72px
   );
 }
 .cm-md-frontmatter-line { color: var(--text-muted); font-family: var(--font-code); font-size: 0.9em; }
@@ -409,8 +456,8 @@ select {
 .cm-yaml-number, .cm-yaml-number > span { color: var(--md-code) !important; text-decoration: none !important; }
 .cm-yaml-value, .cm-yaml-value > span { color: var(--text-primary) !important; text-decoration: none !important; }
 .cm-yaml-comment, .cm-yaml-comment > span { color: var(--text-muted) !important; font-style: italic; text-decoration: none !important; }
-.cm-md-codeblock-line { background: color-mix(in srgb, var(--md-code-bg) 65%, var(--bg-base)); font-family: var(--font-code); font-size: 0.92em; }
-.cm-md-math-source-line { background: color-mix(in srgb, var(--md-code-bg) 70%, transparent); color: var(--md-code); font-family: var(--font-code); }
+.cm-md-codeblock-line { background: color-mix(in srgb, var(--text-primary) 5%, transparent); font-family: var(--font-code); font-size: 0.92em; }
+.cm-md-math-source-line { background: color-mix(in srgb, var(--accent) 6%, transparent); color: var(--md-code); font-family: var(--font-code); }
 .cm-md-list-line { padding-top: 1px; padding-bottom: 1px; }
 .cm-md-align-center { text-align: center; }
 .cm-md-ol-marker {
@@ -462,8 +509,11 @@ select {
 }
 .cm-md-callout {
   border-left: 3px solid var(--accent);
+  margin-left: 4px;
   background: var(--accent-soft);
-  padding: 2px 14px !important;
+  padding-top: 2px !important;
+  padding-bottom: 2px !important;
+  padding-right: 14px !important;
   border-radius: 0;
 }
 .cm-md-callout-head {
@@ -524,7 +574,7 @@ select {
   border-top: 1.5px dashed color-mix(in srgb, var(--border-color) 90%, var(--text-muted));
   width: 100%;
 }
-.folia-md-image-wrap { display: inline-block; margin: 0; padding: 10px 0; max-width: 100%; }
+.folia-md-image-wrap { display: block; width: fit-content; margin: 0; padding: 10px 0; max-width: 100%; }
 .folia-md-image { display: block; max-width: 100%; max-height: 460px; border-radius: var(--radius-md); border: 1px solid var(--border-color); cursor: zoom-in; object-fit: contain; }
 .folia-md-image-caption { font-size: 12px; color: var(--text-muted); margin-top: 4px; text-align: center; }
 .folia-md-image-error { display: inline-block; padding: 6px 12px; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--danger) 10%, transparent); color: var(--danger); font-size: 12px; }

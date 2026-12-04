@@ -242,8 +242,37 @@ function scrollToLine(lineNumber: number) {
   view.focus();
 }
 
-function scrollToTop() { view?.scrollDOM.scrollTo({ top: 0, behavior: "smooth" }); }
-function scrollToBottom() { if (view) view.scrollDOM.scrollTo({ top: view.scrollDOM.scrollHeight, behavior: "smooth" }); }
+function scrollToTop() {
+  if (!view) return;
+  view.dispatch({
+    selection: { anchor: 0 },
+    effects: EditorView.scrollIntoView(0, { y: "start" }),
+  });
+  const pinTop = () => {
+    if (view) view.scrollDOM.scrollTop = 0;
+  };
+  pinTop();
+  requestAnimationFrame(() => {
+    pinTop();
+    requestAnimationFrame(pinTop);
+  });
+}
+function scrollToBottom() {
+  if (!view) return;
+  const endPos = view.state.doc.length;
+  view.dispatch({
+    selection: { anchor: endPos },
+    effects: EditorView.scrollIntoView(endPos, { y: "end" }),
+  });
+  const pinBottom = () => {
+    if (view) view.scrollDOM.scrollTop = view.scrollDOM.scrollHeight;
+  };
+  pinBottom();
+  requestAnimationFrame(() => {
+    pinBottom();
+    requestAnimationFrame(pinBottom);
+  });
+}
 function insertTextAtCursor(snippet: string) {
   if (!view) return;
   const sel = view.state.selection.main;

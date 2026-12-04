@@ -2403,12 +2403,13 @@ export function createMarkdownLivePreviewExtension(cb: LivePreviewCallbacks): Ex
           update.focusChanged ||
           update.geometryChanged
         ) {
-          const hasNonEmptySelection = update.state.selection.ranges.some((r) => !r.empty);
-          const expandOnlyWhenCollapsed = hasNonEmptySelection && !update.docChanged;
+          // Always keep lines touched by an active selection expanded in raw source
+          // so drag-selecting image links, formatted text, etc. remains clearly visible
+          // after releasing the mouse button.
           this.decorations = buildLineAndInlineDecorations(
             update.view,
             cb,
-            expandOnlyWhenCollapsed
+            false
           );
         }
       }

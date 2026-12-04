@@ -29,7 +29,7 @@ FoliaMD 通过检测 \`FoliaMD.exe\` 同级目录下是否存在 \`portable.txt\
 
 | 运行模式 | 触发条件 | 配置、主题与历史快照存放位置 | 适用场景 |
 | :--- | :--- | :--- | :--- |
-| **便携模式** | \`FoliaMD.exe\` 同级目录存在 \`portable.txt\` | 程序同级目录 \`data/\`<br>（历史快照在 \`data/history/\`） | U 盘随身携带、网盘同步<br>绿色免安装、不留系统痕迹 |
+| **便携模式** | \`FoliaMD.exe\` 同级目录存在 \`portable.txt\` | 程序同级目录 \`data/\`<br>（历史在 \`data/history/\`、模板在 \`data/templates/\`、WebView2 缓存在 \`data/webview/\`） | U 盘随身携带、网盘同步<br>绿色免安装、真正零系统残留 |
 | **安装 / 单文件模式** | 同级目录无 \`portable.txt\` | Windows：\`%APPDATA%\\FoliaMD\`<br>macOS：\`~/Library/Application Support/FoliaMD\`<br>Linux：\`~/.config/FoliaMD\` | 固定主力机长期使用<br>单独下载 \`FoliaMD.exe\` 直接运行 |
 
 > [!NOTE]
@@ -48,6 +48,8 @@ FoliaMD 通过检测 \`FoliaMD.exe\` 同级目录下是否存在 \`portable.txt\
 - **安全删除**：删除文件/文件夹默认移入**系统回收站**，误删可随时还原。
 - **拖拽移动**：支持在文件树中拖动笔记或目录调整位置；从外部系统拖入图片也会按附件规则自动归档。
 - **单库精准刷新**：文件树会自动监听磁盘变动并仅局部刷新受影响的笔记库（自动忽略 \`node_modules\`、\`target\`、\`build_dir\`、\`__pycache__\` 等编译缓存目录）；如需手动刷新，在笔记库横条上 **右键 → 刷新笔记库**。
+- **打开外部文件与 100+ 语言源码高亮（\`Ctrl+O\`）**：无需挂载笔记库，可通过 \`Ctrl+O\`、侧边栏底部按钮、直接拖入窗口或命令行打开任意目录的 Markdown、文本及常见代码/配置文件（\`.c\`/\`.cpp\`、\`.py\`、\`.js\`/\`.ts\`/\`.vue\`、\`.yaml\`、\`.json\`、\`.rs\`、\`.go\`、\`.sh\`、\`Makefile\` 等），按文件名按需懒加载语法高亮，完整支持原址保存与版本历史，退出重启后自动清场不污染笔记库。
+- **笔记模板与按目录默认绑定**：在「设置 → 文件与存储 → 笔记模板」中可新建并用主编辑器直接编辑模板（纯 \`.md\` 文件统一保存在 \`data/templates/\`，支持 \`{{title}}\`、\`{{date}}\`、\`{{time}}\`、\`{{datetime}}\`、\`{{folder}}\` 占位符）。在左侧文件树右键任意笔记库或子文件夹 → **「设置默认笔记模板…」** 即可绑定（支持向子目录继承），新建笔记弹窗会自动预选对应模板并可随时一键切回「空白笔记」。
 
 ### 2.2 分笔记库 / 分文件夹独立排序与手动自由排序
 FoliaMD 支持为**每个笔记库**以及库内**任意子文件夹**单独指定排序方式，未单独设置的子目录自动逐级继承父级排序：
@@ -67,8 +69,8 @@ FoliaMD 支持为**每个笔记库**以及库内**任意子文件夹**单独指�
   - 支持筛选开关：\`Aa\` 区分大小写、\`\\b\` 全词匹配、\`.*\` 正则表达式，以及按单个笔记库限定检索范围。
 
 ### 2.4 图片粘贴策略、外部图片本地化与底部附件栏
-- **本地图片保存路径**：在编辑器中粘贴截图（\`Ctrl+V\`）或拖入图片时，FoliaMD 会按「设置 → 编辑设置」中的规则自动保存图片文件并插入相对路径链接（支持四种位置：当前笔记子文件夹、同级目录、笔记库根目录子文件夹或**自定义指定文件夹**）。
-- **外部网络图片一键本地化（支持分笔记库手动 / 自动）**：点击文档顶部工具栏的 **「下载网络图片」** 图标，可将文档中的外部 \`http(s)\` 图片（含 Markdown 与 \`<img>\` 标签，自动跳过代码块）并发下载到本地并自动替换为相对路径（自动按内容哈希去重）。可在设置中配置全局默认模式，也可在设置或左侧笔记库右键菜单中为**不同笔记库单独设置**「仅手动」或「自动（粘贴含图文本与保存时自动下载）」。
+- **本地图片保存路径与归类方式**：在编辑器中粘贴截图（\`Ctrl+V\`）或拖入图片时，FoliaMD 会按「设置 → 编辑设置」中的规则自动保存图片文件并插入相对路径链接（支持四种保存位置：当前笔记子文件夹、同级目录、笔记库根目录子文件夹或**自定义指定文件夹**，并可独立选择**「统一存放」**或**「按文章名分文件夹」**）。
+- **外部网络图片一键本地化（支持分笔记库手动 / 自动与失败定位）**：点击文档顶部工具栏的 **「下载网络图片」** 图标，可将文档中的外部 \`http(s)\` 图片（含 Markdown 与 \`<img>\` 标签，自动跳过代码块）并发下载到本地并自动替换为相对路径（自动按内容哈希去重）。若有图片下载失败，编辑区顶部会自动弹出**失败定位横幅**，按行号列出失败链接与原因，点击行号即可一键跳转定位并支持「全部重试」或复制/打开链接。可在设置或左侧笔记库右键菜单中为**不同笔记库单独设置**「仅手动」或「自动（粘贴含图文本与保存时自动下载）」。
 - **底部附件栏**：点击顶部工具栏回形针图标可展开**底部附件栏**，实时列出当前笔记目录下的图片与附件，支持一键插入到正文、复制相对路径或在资源管理器中定位。
 
 ---
@@ -243,7 +245,7 @@ flowchart LR
 
 ## 九、主题外观、四语界面、手势与系统托盘
 
-1. **主题与单色渲染**：在「设置 → 界面主题与语言」中内置多套浅色/深色主题，可开启「单色渲染」获得极简墨色纸质阅读体验；支持「可视化微调」实时拾色，也支持通过 **YAML 配色代码**一键复制、粘贴、导入或导出分享自定义主题。
+1. **主题、YAML 配色与本机字体选择器**：在「设置 → 界面主题与语言」中内置多套浅色/深色主题，可开启「单色渲染」获得极简墨色纸质阅读体验；支持「可视化微调」实时拾色与 **YAML 配色代码**直接编辑（提供「恢复默认颜色」一键还原当前主题配色）；「界面与正文」「源码与代码」「终端」字体均升级为可搜索、带实时预览的**本机系统字体下拉选择器**。
 2. **四语言热切换**：支持简体中文、繁体中文、English、日本語，默认自动跟随系统语言，切换立即生效无需重启。
 3. **右键鼠标手势**：在「设置 → 快捷键与鼠标手势」开启后，在编辑区按住鼠标右键拖动轨迹即可触发切标签、关闭标签、切换视图、分栏、滚动到顶部/底部等操作；支持按住按钮直接「拖动录制」自定义轨迹。
 4. **自定义快捷键与系统托盘**：所有核心快捷键均可点击重新录制或恢复默认；在「设置 → 编辑设置」底部可开启最小化或点击关闭按钮时驻留到系统托盘（左键托盘图标恢复窗口，右键菜单彻底退出）。
@@ -315,7 +317,7 @@ FoliaMD 透過偵測 \`FoliaMD.exe\` 同層目錄下是否存在 \`portable.txt\
 
 | 執行模式 | 觸發條件 | 設定、主題與歷史快照存放位置 | 適用情境 |
 | :--- | :--- | :--- | :--- |
-| **可攜模式** | \`FoliaMD.exe\` 同層目錄存在 \`portable.txt\` | 程式同層目錄 \`data/\`<br>（歷史快照在 \`data/history/\`） | 隨身碟攜帶、雲端同步<br>綠色免安裝、不留系統痕跡 |
+| **可攜模式** | \`FoliaMD.exe\` 同層目錄存在 \`portable.txt\` | 程式同層目錄 \`data/\`<br>（歷史在 \`data/history/\`、範本在 \`data/templates/\`、WebView2 快取在 \`data/webview/\`） | 隨身碟攜帶、雲端同步<br>綠色免安裝、真正零系統殘留 |
 | **安裝 / 單檔模式** | 同層目錄無 \`portable.txt\` | Windows：\`%APPDATA%\\FoliaMD\`<br>macOS：\`~/Library/Application Support/FoliaMD\`<br>Linux：\`~/.config/FoliaMD\` | 固定主力機長期使用<br>單獨下載 \`FoliaMD.exe\` 直接執行 |
 
 > [!NOTE]
@@ -334,6 +336,8 @@ FoliaMD 透過偵測 \`FoliaMD.exe\` 同層目錄下是否存在 \`portable.txt\
 - **安全刪除**：刪除檔案/資料夾預設移入**系統資源回收筒**，誤刪可隨時還原。
 - **拖曳移動**：支援在檔案樹中拖曳筆記或目錄調整位置；從外部系統拖入圖片也會依附件規則自動歸檔。
 - **單庫精準重新整理**：檔案樹會自動監聽磁碟變動並僅局部重新整理受影響的筆記庫（自動忽略 \`node_modules\`、\`target\`、\`build_dir\`、\`__pycache__\` 等編譯快取目錄）；如需手動整理，在筆記庫橫條上 **右鍵 → 重新整理筆記庫**。
+- **開啟外部檔案與 100+ 語言原始碼高亮（\`Ctrl+O\`）**：無須掛載筆記庫，可透過 \`Ctrl+O\`、拖入視窗或命令列直接開啟任意目錄的 Markdown、純文字及常見程式碼/設定檔（\`.c\`、\`.py\`、\`.js\`/\`.ts\`、\`.yaml\`、\`.json\`、\`.rs\`、\`.sh\` 等），按檔名懶載入語法高亮，支援原址儲存且重啟自動清場。
+- **筆記範本與目錄預設綁定**：在「設定 → 檔案與儲存 → 筆記範本」可新建並直接用主編輯器編輯範本（純 \`.md\` 存於 \`data/templates/\`，支援 \`{{title}}\`、\`{{date}}\`、\`{{time}}\`、\`{{datetime}}\`、\`{{folder}}\`）。右鍵任意目錄即可綁定預設範本（支援向下繼承），新增筆記時可隨時切回「空白筆記」。
 
 ### 2.2 分筆記庫 / 分資料夾獨立排序與手動自由排序
 FoliaMD 支援為**每個筆記庫**以及庫內**任意子資料夾**單獨指定排序方式，未單獨設定的子目錄自動逐級繼承父層排序：
@@ -353,8 +357,8 @@ FoliaMD 支援為**每個筆記庫**以及庫內**任意子資料夾**單獨指�
   - 支援篩選開關：\`Aa\` 區分大小寫、\`\\b\` 全詞比對、\`.*\` 正規表達式，以及按單一筆記庫限定檢索範圍。
 
 ### 2.4 圖片貼上策略、外部圖片本地化與底部附件欄
-- **本地圖片儲存路徑**：在編輯器中貼上截圖（\`Ctrl+V\`）或拖入圖片時，FoliaMD 會依「設定 → 編輯設定」中的規則自動儲存圖片並插入相對路徑連結（支援四種位置：目前筆記子資料夾、同層目錄、筆記庫根目錄子資料夾或**自訂指定資料夾**）。
-- **外部網路圖片一鍵本地化（支援分筆記庫手動 / 自動）**：點擊文件頂部工具列的 **「下載網路圖片」** 圖示，可將文件中的外部 \`http(s)\` 圖片並發下載至本地並自動替換為相對路徑（自動跳過程式碼區塊與內容去重）。支援全域設定與**依筆記庫單獨設定**「僅手動」或「自動（貼上含圖文字與儲存時自動下載）」。
+- **本地圖片儲存路徑與歸類方式**：在編輯器中貼上截圖（\`Ctrl+V\`）或拖入圖片時，FoliaMD 會依「設定 → 編輯設定」中的規則自動儲存圖片並插入相對路徑連結（支援四種位置，並可獨立選擇**「統一存放」**或**「依文章名分資料夾」**）。
+- **外部網路圖片一鍵本地化（支援分筆記庫手動 / 自動與失敗定位）**：點擊文件頂部工具列的 **「下載網路圖片」** 圖示，可將文件中的外部 \`http(s)\` 圖片並發下載至本地並自動替換為相對路徑；若有下載失敗，頂部會自動彈出**失敗定位橫幅**，點擊行號即可一鍵跳轉並支援全部重試。支援全域設定與**依筆記庫單獨設定**「僅手動」或「自動」。
 - **底部附件欄**：點擊頂部工具列迴紋針圖示可展開**底部附件欄**，即時列出目前筆記目錄下的圖片與附件，支援一鍵插入至正文、複製相對路徑或在檔案總管中顯示。
 
 ---
@@ -529,7 +533,7 @@ flowchart LR
 
 ## 九、主題外觀、四語介面、手勢與系統匣
 
-1. **主題與單色渲染**：在「設定 → 介面主題與語言」中內建多套淺色/深色主題，可開啟「單色渲染」獲得極簡墨色紙質閱讀體驗；支援「視覺化微調」即時拾色，亦支援透過 **YAML 配色程式碼**一鍵複製、貼上、匯入或匯出分享自訂主題。
+1. **主題、YAML 配色與本機字型選擇器**：在「設定 → 介面主題與語言」中內建多套淺色/深色主題，可開啟「單色渲染」；支援視覺化即時拾色與 **YAML 配色程式碼**編輯（內建「恢復預設顏色」按鈕），並提供可搜尋即時預覽的**本機系統字型選擇器**。
 2. **四語言熱切換**：支援簡體中文、繁體中文、English、日本語，預設自動跟隨系統語言，切換立即生效無須重啟。
 3. **右鍵滑鼠手勢**：在「設定 → 快捷鍵與滑鼠手勢」開啟後，在編輯區按住滑鼠右鍵拖曳軌跡即可觸發切分頁、關閉分頁、切換檢視、分割欄、捲動至頂部/底部等操作；支援按住按鈕直接「拖曳錄製」自訂軌跡。
 4. **自訂快捷鍵與系統匣**：所有核心快捷鍵均可點擊重新錄製或恢復預設；在「設定 → 編輯設定」底部可開啟最小化或點擊關閉按鈕時駐留系統匣（左鍵系統匣圖示恢復視窗，右鍵選單徹底退出）。
@@ -600,7 +604,7 @@ FoliaMD automatically selects its data directory based on whether \`portable.txt
 
 | Mode | Trigger | Config, Themes & History Location | Best For |
 | :--- | :--- | :--- | :--- |
-| **Portable Mode** | \`portable.txt\` exists next to \`FoliaMD.exe\` | \`./data/\` next to the executable<br>(snapshots in \`data/history/\`) | USB drives, cloud-synced folders<br>Zero-install, zero system footprint |
+| **Portable Mode** | \`portable.txt\` exists next to \`FoliaMD.exe\` | \`./data/\` next to the executable<br>(history in \`data/history/\`, templates in \`data/templates/\`, WebView2 cache in \`data/webview/\`) | USB drives, cloud-synced folders<br>Zero-install, zero AppData footprint |
 | **Installer / Single-EXE Mode** | No \`portable.txt\` next to executable | Windows: \`%APPDATA%\\FoliaMD\`<br>macOS: \`~/Library/Application Support/FoliaMD\`<br>Linux: \`~/.config/FoliaMD\` | Dedicated primary workstation<br>Running a standalone \`FoliaMD.exe\` |
 
 > [!NOTE]
@@ -619,6 +623,8 @@ FoliaMD automatically selects its data directory based on whether \`portable.txt
 - **Safe Delete**: Deleted files and folders are moved to the **OS Trash / Recycle Bin** so accidental deletions can always be restored.
 - **Drag & Move**: Drag notes or folders inside the tree to reorganize; dropping external images into the editor automatically saves them according to your attachment rules.
 - **Targeted Vault Refresh**: File watchers refresh only the affected vault automatically (ignoring build caches like \`node_modules\`, \`target\`, \`build_dir\`, \`__pycache__\`). To refresh manually, right-click the vault header → **Refresh Vault**.
+- **Open External Files & 100+ Code Languages (\`Ctrl+O\`)**: Open standalone Markdown, text, or common source/config files (\`.c\`, \`.py\`, \`.js\`/\`.ts\`, \`.yaml\`, \`.json\`, \`.rs\`, \`.sh\`, \`Makefile\`, etc.) via \`Ctrl+O\`, drag-and-drop, or CLI without adding a vault — with lazy syntax highlighting, in-place save, and automatic cleanup on restart.
+- **Note Templates & Per-Folder Binding**: Store plain \`.md\` templates in \`data/templates/\` (supporting \`{{title}}\`, \`{{date}}\`, \`{{time}}\`, \`{{datetime}}\`, \`{{folder}}\`), manage/edit them directly in **Settings → Storage → Note Templates**, and right-click any vault or folder to bind a default template (with subfolder inheritance and one-click switch to Blank Note when creating).
 
 ### 2.2 Per-Vault / Per-Folder Sorting & Manual Reordering
 FoliaMD lets you configure sorting independently for **each vault** and **any subfolder**, with child folders automatically inheriting their parent's sort rule:
@@ -638,8 +644,8 @@ FoliaMD lets you configure sorting independently for **each vault** and **any su
   - Supports **Match Case (\`Aa\`)**, **Whole Word (\`\\b\`)**, **Regex (\`.*\`)**, and per-vault scope filtering.
 
 ### 2.4 Image Paste Strategy, Web Image Localization & Attachments Bar
-- **Image Save Location**: Pasting screenshots (\`Ctrl+V\`) or dropping images saves them automatically according to **Settings → Editor Settings** (note subfolder, same folder, vault root subfolder, or a **custom local folder**) and inserts a relative link.
-- **One-Click Web Image Localization (Per-Vault Manual / Auto)**: Click the **Download Web Images** icon in the document toolbar to download external \`http(s)\` images (Markdown & \`<img>\`, skipping code blocks) locally via Rust and rewrite links to relative paths with hash deduplication. Configure a global default or override per vault (**Manual Only** vs. **Auto on Paste & Save**) in Settings or the vault right-click menu.
+- **Image Save Location & Organization**: Pasting screenshots (\`Ctrl+V\`) or dropping images saves them automatically according to **Settings → Editor Settings** (note subfolder, same folder, vault root subfolder, or a **custom local folder**), with an independent **Image Organization** toggle (**Flat** vs. **By Note Name Folder**).
+- **One-Click Web Image Localization (Per-Vault Manual / Auto & Failure Locator)**: Click the **Download Web Images** icon in the document toolbar to download external \`http(s)\` images locally via Rust and rewrite links to relative paths. If any image fails, a top banner lists every failed URL with clickable **line-number badges** to jump straight to it, plus **Retry All** and copy/open actions. Configure global or per-vault **Manual / Auto** modes in Settings or the vault context menu.
 - **Attachments Bar**: Click the paperclip icon in the toolbar to open the bottom **Attachments Bar**, listing images and files next to the current note with one-click insert, copy relative path, and reveal in file manager.
 
 ---
@@ -813,7 +819,7 @@ Open the top-right **Export** dropdown menu to export in three formats:
 
 ## 9. Themes, 4 Languages, Gestures & System Tray
 
-1. **Themes & Monochrome Mode**: Built-in light/dark themes, Monochrome reading mode, visual color picker, and **YAML theme** copy/paste/import/export.
+1. **Themes, YAML Colors & System Font Picker**: Built-in light/dark themes, Monochrome reading mode, visual color picker, **YAML theme editor** (with one-click **Restore Default Colors**), and a searchable live-preview **system font picker** for UI, editor, and terminal fonts.
 2. **4-Language Live Switching**: Simplified Chinese, Traditional Chinese, English, and Japanese — auto-detects system language and switches instantly without restarting.
 3. **Right-Click Mouse Gestures**: Hold right mouse button and drag in the editor to switch tabs, close tabs, toggle views, split panes, or jump top/bottom; record custom trajectories in **Settings → Shortcuts & Gestures**.
 4. **Custom Shortcuts & System Tray**: Rebind any global shortcut and optionally minimize or close FoliaMD to the system tray (left-click tray icon to restore, right-click to quit).
@@ -884,7 +890,7 @@ FoliaMD は \`FoliaMD.exe\` と同じ階層に \`portable.txt\` が存在する�
 
 | モード | 条件 | 設定・テーマ・履歴の保存先 | おすすめ用途 |
 | :--- | :--- | :--- | :--- |
-| **ポータブルモード** | \`FoliaMD.exe\` と同階層に \`portable.txt\` がある | 実行ファイル同階層の \`data/\`<br>（履歴は \`data/history/\`） | USB メモリ持ち運び・クラウド同期<br>インストール不要で環境を汚さない |
+| **ポータブルモード** | \`FoliaMD.exe\` と同階層に \`portable.txt\` がある | 実行ファイル同階層の \`data/\`<br>（履歴は \`data/history/\`、テンプレートは \`data/templates/\`、WebView2 は \`data/webview/\`） | USB メモリ持ち運び・クラウド同期<br>インストール不要で AppData にも痕跡なし |
 | **インストール / 単体版** | 同階層に \`portable.txt\` がない | Windows：\`%APPDATA%\\FoliaMD\`<br>macOS：\`~/Library/Application Support/FoliaMD\`<br>Linux：\`~/.config/FoliaMD\` | メイン PC での常設利用<br>単体 \`FoliaMD.exe\` を直接実行 |
 
 > [!NOTE]
@@ -902,6 +908,8 @@ FoliaMD は \`FoliaMD.exe\` と同じ階層に \`portable.txt\` が存在する�
 - **新規作成＆スマートリネーム**：右クリックからノート／フォルダを作成可能。**ファイル名変更**時は拡張子を除いた本体名だけが自動選択され、そのまま入力して書き換えられます。
 - **安全な削除**：削除したファイル／フォルダは **OS のゴミ箱** へ移動されるため復元できます。
 - **ドラッグ移動＆局所更新**：ツリー内でドラッグ移動が可能。外部変更の監視は変更があったライブラリのみを局所更新し、\`node_modules\`・\`target\`・\`build_dir\`・\`__pycache__\` などのビルドキャッシュを自動除外します（手動更新はライブラリ行を **右クリック → 再読み込み**）。
+- **外部ファイル＆100+ 言語コード表示（\`Ctrl+O\`）**：ライブラリに追加せず \`Ctrl+O\` やドラッグ＆ドロップで任意の Markdown・テキスト・ソース／設定ファイル（\`.c\`/\`.py\`/\`.js\`/\`.yaml\`/\`.json\`/\`.rs\` 等）を直接編集でき、ファイル名に応じた遅延シンタックスハイライトに対応します。
+- **ノートテンプレート＆フォルダ別既定バインド**：\`data/templates/\` に通常の \`.md\` テンプレートを保存でき（\`{{title}}\`・\`{{date}}\`・\`{{time}}\`・\`{{datetime}}\`・\`{{folder}}\` 対応）、フォルダ右クリックで既定テンプレートを設定可能。新規作成時にいつでも「空白ノート」へ切り替えられます。
 
 ### 2.2 ライブラリ／フォルダ別の独立ソートと手動並び替え
 **各ライブラリ**および任意の**サブフォルダ単位**で 5 種類の並び替えを設定でき、未設定の子フォルダは親の設定を自動継承します：
@@ -921,8 +929,8 @@ FoliaMD は \`FoliaMD.exe\` と同じ階層に \`portable.txt\` が存在する�
   - \`Aa\`（大文字小文字区別）、\`\\b\`（単語単位）、\`.*\`（正規表現）、ライブラリ単位の絞り込みに対応。
 
 ### 2.4 画像貼り付け・外部画像ローカル保存・添付ファイル欄
-- **画像保存パス**：スクリーンショット貼り付け（\`Ctrl+V\`）や画像ドロップ時は「設定 → エディタ設定」の保存先ルール（ノート配下サブフォルダ・同階層・ライブラリ直下・**カスタムフォルダ**）に従って自動保存し相対リンクを挿入します。
-- **外部 Web 画像のワンクリックローカル保存（ライブラリ別に手動／自動設定可）**：ドキュメント上部ツールバーのボタンから外部 \`http(s)\` 画像（コードブロックは自動除外）を一括ダウンロードして相対パスへ置換できます。設定画面またはライブラリ右クリックメニューから、ライブラリごとに「手動のみ」／「自動（貼り付け・保存時）」を個別設定できます。
+- **画像保存パス＆整理方法**：スクリーンショット貼り付け（\`Ctrl+V\`）や画像ドロップ時は「設定 → エディタ設定」の保存先ルール（4 種類）に加え、**「まとめて保存」**または**「記事名フォルダで分類」**を独立して選択できます。
+- **外部 Web 画像のワンクリックローカル保存（失敗行ジャンプ対応）**：ツールバーから外部 \`http(s)\` 画像を一括ローカル保存して相対パスへ置換できます。取得失敗時は上部バナーに行番号付きで一覧表示され、クリックで該当行へジャンプ・一括再試行が可能です。ライブラリ別に手動／自動を設定できます。
 - **添付ファイル欄**：ツールバーのクリップアイコンから **添付ファイル欄** を開くと、現在フォルダの画像・添付ファイルを一覧表示し、挿入・相対パスコピー・エクスプローラー表示を行えます。
 
 ---
@@ -1092,7 +1100,7 @@ flowchart LR
 
 ## 9. テーマ・4 言語・ジェスチャー・システムトレイ
 
-1. **テーマとモノクロモード**：ライト／ダークテーマ、モノクロ読書モード、カラーピッカー微調整、**YAML テーマ**のコピー／貼り付け／インポート／エクスポートに対応。
+1. **テーマ・YAML 配色・システムフォント選択**：ライト／ダークテーマ、モノクロ読書モード、カラーピッカー微調整、**YAML テーマ編集**（「デフォルト色に戻す」対応）、検索＆リアルタイムプレビュー付き**システムフォントピッカー**を搭載。
 2. **4 言語リアルタイム切替**：簡体字中国語・繁体字中国語・English・日本語を即時切り替え。
 3. **右ドラッグマウスジェスチャー**：右ボタンを押しながらドラッグしてタブ切替・閉じる・画面分割などを実行（「設定 → ショートカットとジェスチャー」でドラッグ記録可能）。
 4. **ショートカット＆トレイ常駐**：全ショートカットのカスタマイズと、最小化／閉じるボタン時のシステムトレイ格納に対応。

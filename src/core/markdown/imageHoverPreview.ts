@@ -71,26 +71,37 @@ export function createImageHoverPreviewExtension(
       const found = detectImageAtPos(line.from, line.text, pos);
       if (!found || !found.rawSrc) return null;
 
-      // In Live Preview mode, standard markdown images are already rendered inline as widgets;
-      // still allow hover preview on source mode, active editing lines, and frontmatter/URL links!
+      // In Live Preview mode, standard Markdown/HTML images (`![alt](url)`, `![[img]]`, `<img>`)
+      // are already rendered inline right below the line even while editing, so only show the
+      // floating hover card in Source Mode or on standalone direct image URLs (e.g. YAML frontmatter).
       const isSource = getEditMode() === "source";
-      const isDirectUrl = /^https?:\/\//i.test(found.rawSrc) && !line.text.includes("![");
+      const isDirectUrl = /^https?:\/\//i.test(found.rawSrc) && !line.text.includes("![") && !/<img\b/i.test(line.text);
       if (!isSource && !isDirectUrl) {
-        const sel = view.state.selection.main;
-        const onActiveLine = sel.from <= line.to && sel.to >= line.from;
-        if (!onActiveLine) return null;
+        return null;
       }
 
       const resolvedSrc = resolveImageSrc(found.rawSrc, getNotePath());
       const label = found.alt || found.rawSrc.split(/[\\/]/).pop() || found.rawSrc;
 
+      // Measure both the first character and the last character of the (potentially wrapped) link
+      // so the preview card anchors strictly above the first visual line or below the last visual line.
+      const lastCharPos = Math.max(found.from, found.to - 1);
+      const startCoords = view.coordsAtPos(found.from);
+      const endCoords = view.coordsAtPos(lastCharPos);
+      const editorRect = view.dom.getBoundingClientRect();
+      const spaceAbove = startCoords ? startCoords.top - editorRect.top : 0;
+      const spaceBelow = endCoords ? editorRect.bottom - endCoords.bottom : 0;
+      const placeAbove = spaceAbove >= 240 || spaceAbove >= spaceBelow;
+
       return {
-        pos: found.from,
-        end: found.to,
-        above: true,
-        create() {
+        pos: placeAbove ? found.from : lastCharPos,
+        end: placeAbove ? found.to : undefined,
+        above: placeAbove,
+        strictSide: true,
+        create(targetView) {
           const dom = document.createElement("div");
           dom.className = "folia-img-hover-card";
+          dom.style.pointerEvents = "none";
 
           const imgWrap = document.createElement("div");
           imgWrap.className = "folia-img-hover-stage";
@@ -121,6 +132,9 @@ export function createImageHoverPreviewExtension(
             if (img.naturalWidth > 0) {
               dimSpan.textContent = `${img.naturalWidth} × ${img.naturalHeight}`;
             }
+            if (targetView.dom.isConnected) {
+              targetView.requestMeasure();
+            }
           });
 
           img.addEventListener("error", () => {
@@ -133,7 +147,10 @@ export function createImageHoverPreviewExtension(
           dom.appendChild(imgWrap);
           dom.appendChild(meta);
 
-          return { dom };
+          return {
+            dom,
+            offset: { x: 0, y: 8 },
+          };
         },
       };
     },
