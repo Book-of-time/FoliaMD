@@ -17,7 +17,7 @@ jobs:
         include:
           - platform: windows-latest
             rust_target: x86_64-pc-windows-msvc
-            args: ""
+            args: "--bundles nsis"
           - platform: macos-latest
             rust_target: aarch64-apple-darwin
             args: "--target aarch64-apple-darwin"
@@ -98,6 +98,7 @@ jobs:
 
           New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
           Copy-Item "src-tauri\target\release\folia.exe" "$stageDir\FoliaMD.exe"
+          Copy-Item "src-tauri\target\release\fmd.exe" "$stageDir\fmd.exe"
           if (Test-Path "src-tauri\target\release\WebView2Loader.dll") {
             Copy-Item "src-tauri\target\release\WebView2Loader.dll" "$stageDir\"
           }

@@ -1236,6 +1236,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "fmd"
+version = "0.2.0-bod-fork.1"
+
+[[package]]
 name = "fnv"
 version = "1.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1255,7 +1259,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "folia"
-version = "0.2.0"
+version = "0.2.0-bod-fork.1"
 dependencies = [
  "base64 0.22.1",
  "blake3",

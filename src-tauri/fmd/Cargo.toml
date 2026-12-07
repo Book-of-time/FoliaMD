@@ -1,0 +1,9 @@
+[package]
+name = "fmd"
+version = "0.2.0-bod-fork.1"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "fmd"
+path = "src/main.rs"
