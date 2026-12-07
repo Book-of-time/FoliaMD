@@ -179,22 +179,29 @@ export function duplicateLines(view: EditorView, direction: -1 | 1): boolean {
 }
 
 /**
- * VS Code-style blank line insertion (Ctrl+Enter / Ctrl+Shift+Enter): creates an
- * empty line directly below (direction 1) or above (direction -1) the current
- * line without moving the cursor off its original text position.
+ * Blank line insertion (Ctrl+Enter / Ctrl+Shift+Enter): creates an empty line
+ * directly below (direction 1) or above (direction -1) the current line and
+ * moves the cursor onto that new blank line, keeping the original column.
  */
 export function insertBlankLine(view: EditorView, direction: -1 | 1): boolean {
   const { state } = view;
   if (state.selection.ranges.length === 0) return false;
-  const doc = state.doc;
-  const changes = state.selection.ranges.map((range) => {
-    const line = doc.lineAt(direction < 0 ? Math.min(range.from, range.to) : Math.max(range.from, range.to));
-    return { from: direction < 0 ? line.from : line.to, insert: "\n" };
+  const spec = state.changeByRange((range) => {
+    const line = state.doc.lineAt(direction < 0 ? Math.min(range.from, range.to) : Math.max(range.from, range.to));
+    if (direction < 0) {
+      // "\n" inserted at the line start: the new blank line begins at line.from
+      return {
+        changes: { from: line.from, insert: "\n" },
+        range: EditorSelection.cursor(line.from),
+      };
+    }
+    // "\n" inserted at the line end: the new blank line begins at line.to + 1
+    return {
+      changes: { from: line.to, insert: "\n" },
+      range: EditorSelection.cursor(line.to + 1),
+    };
   });
-  changes.sort((a, b) => a.from - b.from);
-  // Without an explicit selection the existing cursors are mapped through the
-  // change, so they naturally stay on the original text positions.
-  view.dispatch({ changes, userEvent: "input.insertBlankLine" });
+  view.dispatch({ ...spec, userEvent: "input.insertBlankLine" });
   return true;
 }
 

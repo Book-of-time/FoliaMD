@@ -2,9 +2,10 @@ import { describe, it, expect, vi } from "vitest";
 import { computed } from "vue";
 import { createPinia, setActivePinia } from "pinia";
 import { Decoration } from "@codemirror/view";
+import type { EditorView } from "@codemirror/view";
 import { EditorState, EditorSelection } from "@codemirror/state";
 import { extractOutline, slugifyHeading, findAnchorLine } from "@/core/markdown/outline";
-import { buildAutoSurroundTransaction, orderedListAutoRenumberExtension } from "@/core/markdown/formatCommands";
+import { buildAutoSurroundTransaction, insertBlankLine, orderedListAutoRenumberExtension } from "@/core/markdown/formatCommands";
 import { DEFAULT_SHORTCUTS, shouldBlockNativeBrowserShortcut } from "@/core/shortcuts/keymap";
 import {
   assembleSafeDecorationSet,
@@ -38,6 +39,7 @@ import {
   resolveFolderTemplate,
 } from "@/core/templates/noteTemplates";
 import { Text } from "@codemirror/state";
+import type { ChangeSet, TransactionSpec } from "@codemirror/state";
 import {
   getLanguageDisplayNameForFilename,
   highlightCodeBlock,
@@ -1120,5 +1122,71 @@ colors:
     expect(resolveFolderTemplate("D:\\Notes\\Work\\Scratch", bindings)).toBeNull();
     expect(resolveFolderTemplate("D:\\Notes\\Work\\Scratch\\Sub", bindings)).toBeNull();
     expect(resolveFolderTemplate("D:\\Notes\\Personal", bindings)).toBeNull();
+  });
+});
+
+describe("insertBlankLine cursor placement", () => {
+  interface InsertSpec {
+    changes: ChangeSet;
+    selection: EditorSelection;
+  }
+
+  function runInsert(doc: string, cursor: number, direction: -1 | 1) {
+    const state = EditorState.create({ doc, selection: EditorSelection.cursor(cursor) });
+    let spec: TransactionSpec | null = null;
+    const view = {
+      state,
+      dispatch: (s: TransactionSpec) => {
+        spec = s;
+      },
+    } as unknown as EditorView;
+    const ok = insertBlankLine(view, direction);
+    const tr = spec as unknown as InsertSpec;
+    const newDoc = tr.changes.apply(state.doc).toString();
+    const resultState = EditorState.create({ doc: newDoc });
+    return { ok, resultState, head: tr.selection.main.head };
+  }
+
+  function expectOnBlankLine(resultState: EditorState, head: number, lineNumber: number) {
+    const line = resultState.doc.lineAt(head);
+    expect(line.number).toBe(lineNumber);
+    expect(line.text).toBe("");
+  }
+
+  it("moves the cursor onto the blank line inserted below", () => {
+    const { ok, resultState, head } = runInsert("abc\ndef", 1, 1);
+    expect(ok).toBe(true);
+    expect(resultState.doc.toString()).toBe("abc\n\ndef");
+    expectOnBlankLine(resultState, head, 2);
+  });
+
+  it("moves the cursor onto the blank line inserted above", () => {
+    const { ok, resultState, head } = runInsert("abc\ndef", 5, -1);
+    expect(ok).toBe(true);
+    expect(resultState.doc.toString()).toBe("abc\n\ndef");
+    expectOnBlankLine(resultState, head, 2);
+  });
+
+  it("moves every multi-cursor onto its own blank line", () => {
+    const state = EditorState.create({
+      doc: "a\nb\nc",
+      selection: EditorSelection.create([EditorSelection.cursor(1), EditorSelection.cursor(5)]),
+      extensions: [EditorState.allowMultipleSelections.of(true)],
+    });
+    let spec: TransactionSpec | null = null;
+    const view = {
+      state,
+      dispatch: (s: TransactionSpec) => {
+        spec = s;
+      },
+    } as unknown as EditorView;
+    expect(insertBlankLine(view, 1)).toBe(true);
+    const tr = spec as unknown as InsertSpec;
+    const newDoc = tr.changes.apply(state.doc).toString();
+    expect(newDoc).toBe("a\n\nb\nc\n");
+    const resultState = EditorState.create({ doc: newDoc });
+    const heads = tr.selection.ranges.map((r) => r.head);
+    expect(resultState.doc.lineAt(heads[0]).text).toBe("");
+    expect(resultState.doc.lineAt(heads[1]).text).toBe("");
   });
 });

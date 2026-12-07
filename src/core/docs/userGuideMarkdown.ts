@@ -101,7 +101,7 @@ FoliaMD 支持为**每个笔记库**以及库内**任意子文件夹**单独指�
 - **手动添加光标**：按住 <kbd>Alt</kbd> + 鼠标左键在多处点击，同时放置多个独立光标。
 - **行复制（Eclipse 风格）**：按 <kbd>Ctrl+Alt+↑</kbd> 或 <kbd>Ctrl+Alt+↓</kbd> 将当前行或选中行整段复制到上方/下方，新复制的行持续保持选中，可连续按快速复制。
 - **删除行**：按 <kbd>Ctrl+D</kbd> 删除光标所在行；选中多行时同时删除所有选中行，删除后光标停在所有被删除行的最上端。
-- **新增空行**：按 <kbd>Ctrl+Enter</kbd> / <kbd>Shift+Enter</kbd> 在当前行下方、按 <kbd>Ctrl+Shift+Enter</kbd> 在上方插入一行空行，光标位置不变。
+- **新增空行**：按 <kbd>Ctrl+Enter</kbd> / <kbd>Shift+Enter</kbd> 在当前行下方、按 <kbd>Ctrl+Shift+Enter</kbd> 在上方插入一行空行，光标随之移动到新空行上。
 - **退出多光标**：按 <kbd>Esc</kbd> 回到单光标。
 
 ### 3.4 源码图片悬浮预览与灯箱放大
@@ -393,7 +393,7 @@ FoliaMD 支援為**每個筆記庫**以及庫內**任意子資料夾**單獨指�
 - **手動新增游標**：按住 <kbd>Alt</kbd> + 滑鼠左鍵在多處點擊，同時放置多個獨立游標。
 - **行複製（Eclipse 風格）**：按 <kbd>Ctrl+Alt+↑</kbd> 或 <kbd>Ctrl+Alt+↓</kbd> 將目前行或選取行整段複製到上方/下方，新複製的列持續保持選取，可連續按快速複製。
 - **刪除行**：按 <kbd>Ctrl+D</kbd> 刪除游標所在列；選取多列時同時刪除所有選取列，刪除後游標停在所有被刪除列的最上端。
-- **新增空列**：按 <kbd>Ctrl+Enter</kbd> / <kbd>Shift+Enter</kbd> 在目前列下方、按 <kbd>Ctrl+Shift+Enter</kbd> 在上方插入一列空白列，游標位置不變。
+- **新增空列**：按 <kbd>Ctrl+Enter</kbd> / <kbd>Shift+Enter</kbd> 在目前列下方、按 <kbd>Ctrl+Shift+Enter</kbd> 在上方插入一列空白列，游標隨之移動到新空白列上。
 - **退出多游標**：按 <kbd>Esc</kbd> 回到單一游標。
 
 ### 3.4 原始碼圖片懸浮預覽與燈箱放大
@@ -683,7 +683,7 @@ Select text and press any of the keys below to wrap it cleanly (keeping your sel
 - **Add Cursors**: Hold <kbd>Alt</kbd> + Left-click anywhere to place multiple independent cursors.
 - **Duplicate Lines (Eclipse-style)**: Press <kbd>Ctrl+Alt+↑</kbd> or <kbd>Ctrl+Alt+↓</kbd> to copy the current or selected lines above/below; the copies stay selected so you can repeat the shortcut continuously.
 - **Delete Lines**: Press <kbd>Ctrl+D</kbd> to delete the current line; with a multi-line selection all covered lines are removed and the cursor rests at the topmost deleted line.
-- **Insert Blank Lines**: Press <kbd>Ctrl+Enter</kbd> / <kbd>Shift+Enter</kbd> below or <kbd>Ctrl+Shift+Enter</kbd> above the current line without moving the cursor.
+- **Insert Blank Lines**: Press <kbd>Ctrl+Enter</kbd> / <kbd>Shift+Enter</kbd> below or <kbd>Ctrl+Shift+Enter</kbd> above the current line; the cursor moves onto the new blank line.
 - **Exit Multi-Cursor**: Press <kbd>Esc</kbd> to return to a single cursor.
 
 ### 3.4 Image Hover Preview & Lightbox
@@ -972,7 +972,7 @@ FoliaMD は \`FoliaMD.exe\` と同じ階層に \`portable.txt\` が存在する�
 - **カーソル追加**：<kbd>Alt</kbd> + 左クリックで任意の位置にカーソル追加。
 - **行複製（Eclipse 風）**：<kbd>Ctrl+Alt+↑</kbd> / <kbd>Ctrl+Alt+↓</kbd> で現在行または選択行を上下に複製。複製された行は選択されたままなので、連続押しで繰り返し複製できます。
 - **行削除**：<kbd>Ctrl+D</kbd> でカーソル行を削除。複数行選択時は選択範囲の全行を削除し、カーソルは削除された行の最上部に残ります。
-- **空行挿入**：<kbd>Ctrl+Enter</kbd> / <kbd>Shift+Enter</kbd> で下へ、<kbd>Ctrl+Shift+Enter</kbd> で上へ空行を挿入（カーソル位置は変わりません）。
+- **空行挿入**：<kbd>Ctrl+Enter</kbd> / <kbd>Shift+Enter</kbd> で下へ、<kbd>Ctrl+Shift+Enter</kbd> で上へ空行を挿入（カーソルは新しい空行へ移動します）。
 
 ### 3.4 ソース画像ホバープレビューとライトボックス
 - ソースモードで画像リンクにカーソルを合わせるとサムネイルと解像度をポップアップ表示します。
