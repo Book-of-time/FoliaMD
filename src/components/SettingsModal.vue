@@ -1309,7 +1309,7 @@ onBeforeUnmount(() => {
               <div class="about-info-row">
                 <span class="about-key">{{ t("settings.repo") }}</span>
                 <button class="link-btn" @click="openExternal(GITHUB_REPO_URL)">
-                  github.com/harry10086/FoliaMD <ExternalLink :size="12" />
+                  github.com/Book-of-time/FoliaMD <ExternalLink :size="12" />
                 </button>
               </div>
             </div>

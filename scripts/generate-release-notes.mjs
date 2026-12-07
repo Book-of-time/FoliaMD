@@ -71,7 +71,7 @@ export function extractChangelogSection(changelogMarkdown, targetVersion) {
   if (!matched) {
     return {
       version: normalizedTarget,
-      content: "- 本次更新详情请见仓库 [CHANGELOG.md](https://github.com/harry10086/FoliaMD/blob/main/CHANGELOG.md)。",
+      content: "- 本次更新详情请见仓库 [CHANGELOG.md](https://github.com/Book-of-time/FoliaMD/blob/main/CHANGELOG.md)。",
       fallbackUsed: true,
     };
   }
@@ -119,7 +119,7 @@ export function buildReleaseBody(version, changelogContent) {
     "",
     changelogContent,
     "",
-    "完整更新记录见仓库 [CHANGELOG.md](https://github.com/harry10086/FoliaMD/blob/main/CHANGELOG.md)。",
+    "完整更新记录见仓库 [CHANGELOG.md](https://github.com/Book-of-time/FoliaMD/blob/main/CHANGELOG.md)。",
     "",
     "### 下载说明",
     "- **Windows (x64)**：",
