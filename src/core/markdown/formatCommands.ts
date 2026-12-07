@@ -7,7 +7,6 @@ import {
   type Transaction,
   type TransactionSpec,
 } from "@codemirror/state";
-import { selectNextOccurrence } from "@codemirror/search";
 
 export const MARKDOWN_SURROUND_PAIRS: Record<string, string> = {
   "*": "*",
@@ -61,7 +60,7 @@ export const markdownAutoSurroundExtension: Extension = EditorView.inputHandler.
   }
 );
 
-function toggleInlineWrap(view: EditorView, marker: string): boolean {
+export function toggleInlineWrap(view: EditorView, marker: string): boolean {
   const { state } = view;
   const len = marker.length;
 
@@ -103,29 +102,99 @@ function toggleInlineWrap(view: EditorView, marker: string): boolean {
 }
 
 /**
- * VS Code-style vertical multi-cursor (Ctrl+Alt+Up / Ctrl+Alt+Down):
- * adds a new cursor on the line directly above or below the topmost/bottommost cursor at the same column.
+ * Eclipse-style line deletion: removes every line touched by the selection(s).
+ * Multi-line selections delete all covered lines; afterwards the cursor rests
+ * at the very top of the deleted region.
  */
-export function addCursorVertical(view: EditorView, direction: -1 | 1): boolean {
+export function deleteSelectedLines(view: EditorView): boolean {
   const { state } = view;
   const doc = state.doc;
-  const ranges = state.selection.ranges;
-  const anchorRange = direction < 0 ? ranges[0] : ranges[ranges.length - 1];
-  const curLine = doc.lineAt(anchorRange.head);
-  const targetLineNo = curLine.number + direction;
-  if (targetLineNo < 1 || targetLineNo > doc.lines) return false;
+  const lineNumbers = new Set<number>();
+  for (const range of state.selection.ranges) {
+    const fromLine = doc.lineAt(Math.min(range.from, range.to)).number;
+    const toLine = doc.lineAt(Math.max(range.from, range.to)).number;
+    for (let ln = fromLine; ln <= toLine; ln++) lineNumbers.add(ln);
+  }
+  if (lineNumbers.size === 0) return false;
 
-  const col = anchorRange.head - curLine.from;
-  const targetLine = doc.line(targetLineNo);
-  const targetPos = targetLine.from + Math.min(col, targetLine.length);
+  const sorted = [...lineNumbers].sort((a, b) => a - b);
+  const changes: Array<{ from: number; to: number; insert: string }> = [];
+  let i = 0;
+  while (i < sorted.length) {
+    let j = i;
+    while (j + 1 < sorted.length && sorted[j + 1] === sorted[j] + 1) j++;
+    const startLine = doc.line(sorted[i]);
+    const endLine = doc.line(sorted[j]);
+    if (endLine.to < doc.length) {
+      // Remove the lines together with their following line break
+      changes.push({ from: startLine.from, to: endLine.to + 1, insert: "" });
+    } else if (startLine.from > 0) {
+      // Doc-final block without trailing newline: eat the preceding line break instead
+      changes.push({ from: doc.line(sorted[i] - 1).to, to: doc.length, insert: "" });
+    } else {
+      changes.push({ from: 0, to: doc.length, insert: "" });
+    }
+    i = j + 1;
+  }
 
-  if (ranges.some((r) => r.head === targetPos && r.empty)) return false;
-
-  const nextRanges = [...ranges, EditorSelection.cursor(targetPos)];
+  // Pure deletions never occur before the topmost deleted line, so its start
+  // position is unchanged in the resulting document.
+  const cursorPos = doc.line(sorted[0]).from;
   view.dispatch({
-    selection: EditorSelection.create(nextRanges, nextRanges.length - 1),
-    effects: EditorView.scrollIntoView(targetPos),
+    changes,
+    selection: EditorSelection.cursor(cursorPos),
+    userEvent: "delete",
   });
+  return true;
+}
+
+/**
+ * Eclipse-style duplicate lines: copies the current line or every selected line
+ * and places the copy above (direction -1) or below (direction 1). The freshly
+ * copied lines stay selected so the shortcut can be repeated immediately.
+ */
+export function duplicateLines(view: EditorView, direction: -1 | 1): boolean {
+  const { state } = view;
+  const doc = state.doc;
+  let firstLineNo = doc.lineAt(state.selection.main.from).number;
+  let lastLineNo = doc.lineAt(state.selection.main.to).number;
+  for (const range of state.selection.ranges) {
+    firstLineNo = Math.min(firstLineNo, doc.lineAt(Math.min(range.from, range.to)).number);
+    lastLineNo = Math.max(lastLineNo, doc.lineAt(Math.max(range.from, range.to)).number);
+  }
+  const firstLine = doc.line(firstLineNo);
+  const lastLine = doc.line(lastLineNo);
+  const text = state.sliceDoc(firstLine.from, lastLine.to);
+
+  const insertFrom = direction < 0 ? firstLine.from : lastLine.to;
+  const insert = direction < 0 ? `${text}\n` : `\n${text}`;
+  const selFrom = direction < 0 ? firstLine.from : lastLine.to + 1;
+
+  view.dispatch({
+    changes: { from: insertFrom, insert },
+    selection: EditorSelection.range(selFrom, selFrom + text.length),
+    userEvent: "input.copyline",
+  });
+  return true;
+}
+
+/**
+ * VS Code-style blank line insertion (Ctrl+Enter / Ctrl+Shift+Enter): creates an
+ * empty line directly below (direction 1) or above (direction -1) the current
+ * line without moving the cursor off its original text position.
+ */
+export function insertBlankLine(view: EditorView, direction: -1 | 1): boolean {
+  const { state } = view;
+  if (state.selection.ranges.length === 0) return false;
+  const doc = state.doc;
+  const changes = state.selection.ranges.map((range) => {
+    const line = doc.lineAt(direction < 0 ? Math.min(range.from, range.to) : Math.max(range.from, range.to));
+    return { from: direction < 0 ? line.from : line.to, insert: "\n" };
+  });
+  changes.sort((a, b) => a.from - b.from);
+  // Without an explicit selection the existing cursors are mapped through the
+  // change, so they naturally stay on the original text positions.
+  view.dispatch({ changes, userEvent: "input.insertBlankLine" });
   return true;
 }
 
@@ -137,20 +206,23 @@ function collapseToSingleCursor(view: EditorView): boolean {
 }
 
 export const columnEditingKeymap: KeyBinding[] = [
-  { key: "Ctrl-Alt-ArrowUp", mac: "Cmd-Alt-ArrowUp", run: (v) => addCursorVertical(v, -1) },
-  { key: "Ctrl-Alt-ArrowDown", mac: "Cmd-Alt-ArrowDown", run: (v) => addCursorVertical(v, 1) },
-  { key: "Mod-d", run: selectNextOccurrence, preventDefault: true },
   { key: "Escape", run: collapseToSingleCursor },
 ];
 
-export const markdownFormatKeymap: KeyBinding[] = [
-  { key: "Mod-b", run: (v) => toggleInlineWrap(v, "**") },
-  { key: "Mod-i", run: (v) => toggleInlineWrap(v, "*") },
-  { key: "Mod-u", run: (v) => toggleInlineWrap(v, "++") },
-  { key: "Mod-Shift-x", run: (v) => toggleInlineWrap(v, "~~") },
-  { key: "Mod-e", run: (v) => toggleInlineWrap(v, "`") },
-  { key: "Mod-Shift-h", run: (v) => toggleInlineWrap(v, "==") },
-];
+/**
+ * Markdown wrap markers for the configurable editor formatting shortcuts
+ * (ids: formatBold / formatItalic / formatUnderline / formatStrikethrough /
+ * formatCode / formatHighlight). Dispatched from MarkdownEditor.vue via the
+ * dynamic shortcut handler so users can rebind them in Settings.
+ */
+export const EDITOR_FORMAT_WRAPS: Record<string, string> = {
+  formatBold: "**",
+  formatItalic: "*",
+  formatUnderline: "++",
+  formatStrikethrough: "~~",
+  formatCode: "`",
+  formatHighlight: "==",
+};
 
 const ORDERED_LIST_RE = /^(\s*)(\d+)([.)])(?:\s|$)/;
 

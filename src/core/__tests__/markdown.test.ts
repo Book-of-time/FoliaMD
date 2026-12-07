@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { Decoration } from "@codemirror/view";
 import { EditorState, EditorSelection } from "@codemirror/state";
 import { extractOutline, slugifyHeading, findAnchorLine } from "@/core/markdown/outline";
-import { buildAutoSurroundTransaction, markdownFormatKeymap, orderedListAutoRenumberExtension } from "@/core/markdown/formatCommands";
+import { buildAutoSurroundTransaction, orderedListAutoRenumberExtension } from "@/core/markdown/formatCommands";
 import { DEFAULT_SHORTCUTS, shouldBlockNativeBrowserShortcut } from "@/core/shortcuts/keymap";
 import {
   assembleSafeDecorationSet,
@@ -934,18 +934,36 @@ colors:
   });
 
   it("blocks leaked WebView2 browser shortcuts while keeping editor shortcuts and conflict-free defaults", () => {
-    // 1) All non-empty default global shortcuts must be unique and not collide with Markdown format shortcuts
-    const formatKeys = new Set(markdownFormatKeymap.map((k) => (k.key ?? "").toLowerCase().replace(/-/g, "+")));
+    // 1) All non-empty default shortcuts must be unique
     const seen = new Set<string>();
     for (const s of DEFAULT_SHORTCUTS) {
       if (!s.combo) continue;
       const norm = s.combo.toLowerCase();
       expect(seen.has(norm), `Duplicate default shortcut: ${s.combo}`).toBe(false);
-      expect(formatKeys.has(norm), `Global shortcut collides with Markdown format key: ${s.combo}`).toBe(false);
       seen.add(norm);
     }
     expect(DEFAULT_SHORTCUTS.some((s) => s.id === "find" && s.combo === "Mod+F")).toBe(true);
     expect(DEFAULT_SHORTCUTS.some((s) => s.id === "replace" && s.combo === "Mod+H")).toBe(true);
+
+    // 1.5) Eclipse-style editor line-editing shortcuts keep their default combos
+    //      and are scoped to the editor so the global layer skips them
+    const expectEditorCombo = (id: string, combo: string) => {
+      const binding = DEFAULT_SHORTCUTS.find((s) => s.id === id);
+      expect(binding?.combo).toBe(combo);
+      expect(binding?.scope).toBe("editor");
+    };
+    expectEditorCombo("deleteLine", "Mod+D");
+    expectEditorCombo("copyLineUp", "Mod+Alt+ArrowUp");
+    expectEditorCombo("copyLineDown", "Mod+Alt+ArrowDown");
+    expectEditorCombo("insertLineBelow", "Mod+Enter");
+    expectEditorCombo("insertLineBelowShiftEnter", "Shift+Enter");
+    expectEditorCombo("insertLineAbove", "Mod+Shift+Enter");
+    expectEditorCombo("formatBold", "Mod+B");
+    expectEditorCombo("formatItalic", "Mod+I");
+    expectEditorCombo("formatUnderline", "Mod+U");
+    expectEditorCombo("formatStrikethrough", "Mod+Shift+X");
+    expectEditorCombo("formatCode", "Mod+E");
+    expectEditorCombo("formatHighlight", "Mod+Shift+H");
 
     // 2) WebView2 leak shield blocks native Edge popups & accidental reloads
     const ev = (key: string, mods: { ctrl?: boolean; shift?: boolean; alt?: boolean } = {}) => ({

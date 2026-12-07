@@ -5,6 +5,9 @@ export interface ShortcutBinding {
   id: string;
   label: string;
   combo: string; // e.g. "Mod+S", "Mod+Shift+F"
+  /** "editor" bindings are only dispatched inside the CodeMirror editor, so the
+   *  global keydown layer must skip them (prevents swallowing keys elsewhere). */
+  scope?: "editor";
 }
 
 export function getShortcutLabel(id: string): string {
@@ -35,6 +38,20 @@ export const DEFAULT_SHORTCUTS: ShortcutBinding[] = [
   { id: "exportHtml", label: "导出为 HTML", combo: "Mod+Shift+E" },
   { id: "exportPdf", label: "打印 / 导出为 PDF", combo: "Mod+Shift+P" },
   { id: "exportWord", label: "导出为 Word (.doc)", combo: "" },
+  // Eclipse-style editor line-editing shortcuts (dispatched inside the editor only)
+  { id: "deleteLine", label: "删除当前行 / 选中行", combo: "Mod+D", scope: "editor" },
+  { id: "copyLineUp", label: "向上复制当前行 / 选中行", combo: "Mod+Alt+ArrowUp", scope: "editor" },
+  { id: "copyLineDown", label: "向下复制当前行 / 选中行", combo: "Mod+Alt+ArrowDown", scope: "editor" },
+  { id: "insertLineBelow", label: "在下方新增一行空行", combo: "Mod+Enter", scope: "editor" },
+  { id: "insertLineBelowShiftEnter", label: "在下方新增一行空行（Shift+Enter）", combo: "Shift+Enter", scope: "editor" },
+  { id: "insertLineAbove", label: "在上方新增一行空行", combo: "Mod+Shift+Enter", scope: "editor" },
+  // Markdown formatting shortcuts (dispatched inside a Markdown editor only)
+  { id: "formatBold", label: "加粗选中文字", combo: "Mod+B", scope: "editor" },
+  { id: "formatItalic", label: "斜体选中文字", combo: "Mod+I", scope: "editor" },
+  { id: "formatUnderline", label: "下划线包裹选中文字", combo: "Mod+U", scope: "editor" },
+  { id: "formatStrikethrough", label: "删除线包裹选中文字", combo: "Mod+Shift+X", scope: "editor" },
+  { id: "formatCode", label: "行内代码包裹选中文字", combo: "Mod+E", scope: "editor" },
+  { id: "formatHighlight", label: "高亮包裹选中文字", combo: "Mod+Shift+H", scope: "editor" },
 ];
 
 export function getEffectiveShortcuts(customMap?: Record<string, string>): ShortcutBinding[] {

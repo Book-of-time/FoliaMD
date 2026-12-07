@@ -51,11 +51,16 @@ import { createImageHoverPreviewExtension } from "@/core/markdown/imageHoverPrev
 import { listUniqueRemoteImageUrls } from "@/core/markdown/remoteImages";
 import { createMarkdownCompletionSource } from "@/core/markdown/slashCommands";
 import {
-  markdownFormatKeymap,
   columnEditingKeymap,
+  deleteSelectedLines,
+  duplicateLines,
+  insertBlankLine,
+  toggleInlineWrap,
+  EDITOR_FORMAT_WRAPS,
   markdownAutoSurroundExtension,
   orderedListAutoRenumberExtension,
 } from "@/core/markdown/formatCommands";
+import { getEffectiveShortcuts, matchesCombo } from "@/core/shortcuts/keymap";
 import { extractOutline, findAnchorLine, type HeadingItem } from "@/core/markdown/outline";
 import { ipc, parseIpcError } from "@/core/ipc/client";
 import type { OpenTab } from "@/stores/tabs";
@@ -650,6 +655,36 @@ function handleDomDrop(event: DragEvent): boolean {
   return false;
 }
 
+/**
+ * Editor-scoped shortcuts configured in Settings (ids from DEFAULT_SHORTCUTS with
+ * scope: "editor"). Resolved against the live custom map on every keydown, so
+ * rebinding takes effect immediately without remounting the editor.
+ */
+const EDITOR_LINE_COMMANDS: Record<string, (view: EditorView) => boolean> = {
+  deleteLine: deleteSelectedLines,
+  copyLineUp: (view) => duplicateLines(view, -1),
+  copyLineDown: (view) => duplicateLines(view, 1),
+  insertLineBelow: (view) => insertBlankLine(view, 1),
+  insertLineBelowShiftEnter: (view) => insertBlankLine(view, 1),
+  insertLineAbove: (view) => insertBlankLine(view, -1),
+};
+
+function handleConfiguredEditorShortcut(
+  view: EditorView,
+  event: KeyboardEvent,
+  markdownEnabled: boolean
+): boolean {
+  if (view.state.readOnly) return false;
+  for (const s of getEffectiveShortcuts(settings.state.customShortcuts)) {
+    if (!matchesCombo(event, s.combo)) continue;
+    const lineCommand = EDITOR_LINE_COMMANDS[s.id];
+    if (lineCommand) return lineCommand(view);
+    const marker = markdownEnabled ? EDITOR_FORMAT_WRAPS[s.id] : undefined;
+    if (marker) return toggleInlineWrap(view, marker);
+  }
+  return false;
+}
+
 function mountEditor() {
   if (!hostRef.value) return;
 
@@ -703,6 +738,13 @@ function mountEditor() {
         : []),
       keymap.of([
         {
+          // Dynamic dispatch for all Settings-configured editor shortcuts
+          // (line editing + Markdown formatting). Runs only when no other
+          // binding in this keymap consumed the key, and re-reads the user's
+          // custom shortcut map on every event.
+          any: (view, event) => handleConfiguredEditorShortcut(view, event, enableMarkdownFeatures),
+        },
+        {
           key: "F3",
           run: () => {
             if (findBarOpen.value) {
@@ -733,7 +775,6 @@ function mountEditor() {
           },
         },
         ...columnEditingKeymap,
-        ...(isMarkdown ? markdownFormatKeymap : []),
         indentWithTab,
         ...defaultKeymap,
         ...historyKeymap,

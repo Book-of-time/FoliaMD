@@ -99,8 +99,9 @@ FoliaMD 支持为**每个笔记库**以及库内**任意子文件夹**单独指�
 在整理清单、批量加前缀或同时修改多处变量名时非常高效：
 - **矩形列选**：按住 <kbd>Alt</kbd> + 鼠标左键拖拽，拉出矩形列选区直接同时输入或删除。
 - **手动添加光标**：按住 <kbd>Alt</kbd> + 鼠标左键在多处点击，同时放置多个独立光标。
-- **上下增光标**：按 <kbd>Ctrl+Alt+↑</kbd> 或 <kbd>Ctrl+Alt+↓</kbd> 在上方/下方行快速增加光标。
-- **逐个选中相同词**：按 <kbd>Ctrl+D</kbd> 连续选中下一个相同词组，一键批量改名。
+- **行复制（Eclipse 风格）**：按 <kbd>Ctrl+Alt+↑</kbd> 或 <kbd>Ctrl+Alt+↓</kbd> 将当前行或选中行整段复制到上方/下方，新复制的行持续保持选中，可连续按快速复制。
+- **删除行**：按 <kbd>Ctrl+D</kbd> 删除光标所在行；选中多行时同时删除所有选中行，删除后光标停在所有被删除行的最上端。
+- **新增空行**：按 <kbd>Ctrl+Enter</kbd> / <kbd>Shift+Enter</kbd> 在当前行下方、按 <kbd>Ctrl+Shift+Enter</kbd> 在上方插入一行空行，光标位置不变。
 - **退出多光标**：按 <kbd>Esc</kbd> 回到单光标。
 
 ### 3.4 源码图片悬浮预览与灯箱放大
@@ -270,7 +271,10 @@ flowchart LR
 | 显示 / 隐藏底部附件栏 | \`Ctrl + Shift + A\` | 查看与管理当前目录图片附件 |
 | 左右分栏 / 上下分栏 | \`Ctrl + \\\\\` / \`Ctrl + Shift + \\\\\` | 快速分屏对照阅读 |
 | 矩形列选 / 添加多光标 | \`Alt + 拖拽\` / \`Alt + 点击\` | VS Code 风格列编辑 |
-| 上下增加光标 / 选下一个相同词 | \`Ctrl + Alt + ↑/↓\` / \`Ctrl + D\` | 批量编辑神器，\`Esc\` 退出 |
+| 上下复制行 | \`Ctrl + Alt + ↑/↓\` | 复制当前行 / 选中行并保持选中，可连续复制 |
+| 删除行 | \`Ctrl + D\` | 删除当前行 / 选中行，光标停在删除区域最上端 |
+| 下方插入空行 | \`Ctrl + Enter\` / \`Shift + Enter\` | 在当前行下方新增一行空行 |
+| 上方插入空行 | \`Ctrl + Shift + Enter\` | 在当前行上方新增一行空行 |
 | 打开设置中心 | \`Ctrl + ,\` | 主题、编辑、快捷键、终端与更新 |
 
 ---
@@ -387,8 +391,9 @@ FoliaMD 支援為**每個筆記庫**以及庫內**任意子資料夾**單獨指�
 在整理清單、批次加前綴或同時修改多處變數名稱時非常高效：
 - **矩形列選**：按住 <kbd>Alt</kbd> + 滑鼠左鍵拖曳，拉出矩形列選區直接同時輸入或刪除。
 - **手動新增游標**：按住 <kbd>Alt</kbd> + 滑鼠左鍵在多處點擊，同時放置多個獨立游標。
-- **上下增游標**：按 <kbd>Ctrl+Alt+↑</kbd> 或 <kbd>Ctrl+Alt+↓</kbd> 在上方/下方行快速增加游標。
-- **逐一選取相同詞**：按 <kbd>Ctrl+D</kbd> 連續選取下一個相同詞組，一鍵批次改名。
+- **行複製（Eclipse 風格）**：按 <kbd>Ctrl+Alt+↑</kbd> 或 <kbd>Ctrl+Alt+↓</kbd> 將目前行或選取行整段複製到上方/下方，新複製的列持續保持選取，可連續按快速複製。
+- **刪除行**：按 <kbd>Ctrl+D</kbd> 刪除游標所在列；選取多列時同時刪除所有選取列，刪除後游標停在所有被刪除列的最上端。
+- **新增空列**：按 <kbd>Ctrl+Enter</kbd> / <kbd>Shift+Enter</kbd> 在目前列下方、按 <kbd>Ctrl+Shift+Enter</kbd> 在上方插入一列空白列，游標位置不變。
 - **退出多游標**：按 <kbd>Esc</kbd> 回到單一游標。
 
 ### 3.4 原始碼圖片懸浮預覽與燈箱放大
@@ -558,7 +563,10 @@ flowchart LR
 | 顯示 / 隱藏底部附件欄 | \`Ctrl + Shift + A\` | 檢視與管理目前目錄圖片附件 |
 | 左右分割 / 上下分割 | \`Ctrl + \\\\\` / \`Ctrl + Shift + \\\\\` | 快速分割對照閱讀 |
 | 矩形列選 / 新增多游標 | \`Alt + 拖曳\` / \`Alt + 點擊\` | VS Code 風格列編輯 |
-| 上下增加游標 / 選下一個相同詞 | \`Ctrl + Alt + ↑/↓\` / \`Ctrl + D\` | 批次編輯利器，\`Esc\` 退出 |
+| 上下複製列 | \`Ctrl + Alt + ↑/↓\` | 複製目前列 / 選取列並保持選取，可連續複製 |
+| 刪除列 | \`Ctrl + D\` | 刪除目前列 / 選取列，游標停在刪除區域最上端 |
+| 下方插入空列 | \`Ctrl + Enter\` / \`Shift + Enter\` | 在目前列下方新增一列空白列 |
+| 上方插入空列 | \`Ctrl + Shift + Enter\` | 在目前列上方新增一列空白列 |
 | 開啟設定中心 | \`Ctrl + ,\` | 主題、編輯、快捷鍵、終端機與更新 |
 
 ---
@@ -673,8 +681,9 @@ Select text and press any of the keys below to wrap it cleanly (keeping your sel
 ### 3.3 VS Code-Style Column & Multi-Cursor Editing
 - **Rectangular Column Selection**: Hold <kbd>Alt</kbd> + Left-drag to select a vertical column block and edit all rows at once.
 - **Add Cursors**: Hold <kbd>Alt</kbd> + Left-click anywhere to place multiple independent cursors.
-- **Add Cursor Above/Below**: Press <kbd>Ctrl+Alt+↑</kbd> or <kbd>Ctrl+Alt+↓</kbd>.
-- **Select Next Occurrence**: Press <kbd>Ctrl+D</kbd> repeatedly to batch-rename matching words.
+- **Duplicate Lines (Eclipse-style)**: Press <kbd>Ctrl+Alt+↑</kbd> or <kbd>Ctrl+Alt+↓</kbd> to copy the current or selected lines above/below; the copies stay selected so you can repeat the shortcut continuously.
+- **Delete Lines**: Press <kbd>Ctrl+D</kbd> to delete the current line; with a multi-line selection all covered lines are removed and the cursor rests at the topmost deleted line.
+- **Insert Blank Lines**: Press <kbd>Ctrl+Enter</kbd> / <kbd>Shift+Enter</kbd> below or <kbd>Ctrl+Shift+Enter</kbd> above the current line without moving the cursor.
 - **Exit Multi-Cursor**: Press <kbd>Esc</kbd> to return to a single cursor.
 
 ### 3.4 Image Hover Preview & Lightbox
@@ -844,7 +853,10 @@ Open the top-right **Export** dropdown menu to export in three formats:
 | Toggle Attachments Bar | \`Ctrl + Shift + A\` | Browse & insert local note attachments |
 | Split Vertical / Horizontal | \`Ctrl + \\\\\` / \`Ctrl + Shift + \\\\\` | Side-by-side or stacked panes |
 | Column Select / Add Cursor | \`Alt + Drag\` / \`Alt + Click\` | VS Code-style column editing |
-| Add Cursor Up/Down / Next Match | \`Ctrl + Alt + ↑/↓\` / \`Ctrl + D\` | Batch editing (\`Esc\` to exit) |
+| Duplicate Lines | \`Ctrl + Alt + ↑/↓\` | Copy current / selected lines, copies stay selected |
+| Delete Lines | \`Ctrl + D\` | Delete current / selected lines, cursor rests at the top |
+| Insert Blank Line Below | \`Ctrl + Enter\` / \`Shift + Enter\` | Add an empty line below the current line |
+| Insert Blank Line Above | \`Ctrl + Shift + Enter\` | Add an empty line above the current line |
 | Open Settings | \`Ctrl + ,\` | Themes, editor, shortcuts, terminal & updates |
 
 ---
@@ -958,8 +970,9 @@ FoliaMD は \`FoliaMD.exe\` と同じ階層に \`portable.txt\` が存在する�
 ### 3.3 VS Code 風マルチカーソル＆矩形選択
 - **矩形列選択**：<kbd>Alt</kbd> + 左ドラッグで縦方向に同時編集。
 - **カーソル追加**：<kbd>Alt</kbd> + 左クリックで任意の位置にカーソル追加。
-- **上下へカーソル追加**：<kbd>Ctrl+Alt+↑</kbd> / <kbd>Ctrl+Alt+↓</kbd>。
-- **同一語句を順次選択**：<kbd>Ctrl+D</kbd> で一括置換（<kbd>Esc</kbd> で解除）。
+- **行複製（Eclipse 風）**：<kbd>Ctrl+Alt+↑</kbd> / <kbd>Ctrl+Alt+↓</kbd> で現在行または選択行を上下に複製。複製された行は選択されたままなので、連続押しで繰り返し複製できます。
+- **行削除**：<kbd>Ctrl+D</kbd> でカーソル行を削除。複数行選択時は選択範囲の全行を削除し、カーソルは削除された行の最上部に残ります。
+- **空行挿入**：<kbd>Ctrl+Enter</kbd> / <kbd>Shift+Enter</kbd> で下へ、<kbd>Ctrl+Shift+Enter</kbd> で上へ空行を挿入（カーソル位置は変わりません）。
 
 ### 3.4 ソース画像ホバープレビューとライトボックス
 - ソースモードで画像リンクにカーソルを合わせるとサムネイルと解像度をポップアップ表示します。
@@ -1125,7 +1138,10 @@ flowchart LR
 | 添付ファイル欄表示切替 | \`Ctrl + Shift + A\` | 画像・添付ファイルの管理 |
 | 左右分割 / 上下分割 | \`Ctrl + \\\\\` / \`Ctrl + Shift + \\\\\` | 複数ノートの並列表示 |
 | 矩形選択 / カーソル追加 | \`Alt + ドラッグ\` / \`Alt + クリック\` | VS Code 風の列編集 |
-| 上下カーソル追加 / 同一語句選択 | \`Ctrl + Alt + ↑/↓\` / \`Ctrl + D\` | 一括編集（\`Esc\` で解除） |
+| 行複製 | \`Ctrl + Alt + ↑/↓\` | 現在行 / 選択行を複製（選択状態を維持） |
+| 行削除 | \`Ctrl + D\` | 現在行 / 選択行を削除（カーソルは最上部に残る） |
+| 下に空行挿入 | \`Ctrl + Enter\` / \`Shift + Enter\` | 現在行の下に空行を追加 |
+| 上に空行挿入 | \`Ctrl + Shift + Enter\` | 現在行の上に空行を追加 |
 | 設定を開く | \`Ctrl + ,\` | テーマ・エディタ・ショートカット・更新 |
 
 ---

@@ -539,6 +539,9 @@ function handleGlobalKeydown(e: KeyboardEvent) {
   if (!settingsOpen.value) {
     const activeBindings = getEffectiveShortcuts(settings.state.customShortcuts);
     for (const s of activeBindings) {
+      // Editor-scoped shortcuts (line editing / Markdown formatting) are
+      // dispatched by the CodeMirror keymap, not by the global layer
+      if (s.scope === "editor") continue;
       if (!matchesCombo(e, s.combo)) continue;
       e.preventDefault();
       switch (s.id) {
