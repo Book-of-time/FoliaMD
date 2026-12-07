@@ -10,6 +10,8 @@
     "prebuild": "cargo build --release -p fmd --manifest-path src-tauri/Cargo.toml",
     "preview": "vite preview",
     "test": "vitest run",
+    "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml --test core_tests",
+    "test:all": "npm test && npm run test:rust",
     "tauri": "tauri",
     "build:portable": "node scripts/make-portable.mjs",
     "tauri:run": "tauri dev",
