@@ -479,6 +479,9 @@ function escapeHtml(s: string): string {
     .replace(/"/g, "&quot;");
 }
 
+const CODE_AUTO_FOLD_THRESHOLD = 20;
+const CODE_FOLD_PREVIEW_LINES = 3;
+
 class CodeBlockWidget extends WidgetType {
   constructor(
     readonly code: string,
@@ -489,15 +492,51 @@ class CodeBlockWidget extends WidgetType {
   eq(other: CodeBlockWidget) {
     return other.code === this.code && other.lang === this.lang;
   }
-  toDOM() {
+  toDOM(view: EditorView) {
     const shell = document.createElement("div");
     shell.className = "folia-block-shell";
     const card = document.createElement("div");
     card.className = "folia-code-card";
 
-    // Top-right toolbar: line-number toggle + copy button + uppercase language label
+    const highlighted = highlightCodeBlock(this.code, this.lang);
+    const totalLines = highlighted.lines.length;
+    const canFold = totalLines > CODE_FOLD_PREVIEW_LINES;
+    let isFolded = totalLines > CODE_AUTO_FOLD_THRESHOLD;
+    if (isFolded) {
+      card.classList.add("is-folded");
+    }
+
+    // Top-right toolbar: fold toggle + line-number toggle + copy button + uppercase language label
     const bar = document.createElement("div");
     bar.className = "folia-code-bar";
+
+    const chevronDownSvg = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`;
+    const chevronUpSvg = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>`;
+
+    let foldBtn: HTMLButtonElement | null = null;
+    const toggleFold = () => {
+      isFolded = !isFolded;
+      card.classList.toggle("is-folded", isFolded);
+      if (foldBtn) {
+        foldBtn.innerHTML = isFolded ? chevronDownSvg : chevronUpSvg;
+        foldBtn.setAttribute("data-tip", isFolded ? "展开代码块" : "折叠代码块");
+      }
+      view.requestMeasure();
+    };
+
+    if (canFold) {
+      foldBtn = document.createElement("button");
+      foldBtn.type = "button";
+      foldBtn.className = "folia-code-action-btn";
+      foldBtn.setAttribute("data-tip", isFolded ? "展开代码块" : "折叠代码块");
+      foldBtn.innerHTML = isFolded ? chevronDownSvg : chevronUpSvg;
+      foldBtn.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleFold();
+      });
+      bar.appendChild(foldBtn);
+    }
 
     const lnBtn = document.createElement("button");
     lnBtn.type = "button";
@@ -541,10 +580,9 @@ class CodeBlockWidget extends WidgetType {
     const body = document.createElement("div");
     body.className = "folia-code-body";
 
-    const highlighted = highlightCodeBlock(this.code, this.lang);
     const codeEls: HTMLSpanElement[] = [];
 
-    for (let i = 0; i < highlighted.lines.length; i++) {
+    for (let i = 0; i < totalLines; i++) {
       const row = document.createElement("div");
       row.className = "folia-code-row";
       const ln = document.createElement("span");
@@ -570,12 +608,27 @@ class CodeBlockWidget extends WidgetType {
     }
 
     card.appendChild(body);
+
+    if (canFold) {
+      const hiddenCount = totalLines - CODE_FOLD_PREVIEW_LINES;
+      const foldBar = document.createElement("button");
+      foldBar.type = "button";
+      foldBar.className = "folia-code-fold-bar";
+      foldBar.innerHTML = `${chevronDownSvg}<span>展开剩余 ${hiddenCount} 行（共 ${totalLines} 行）</span>`;
+      foldBar.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleFold();
+      });
+      card.appendChild(foldBar);
+    }
+
     shell.appendChild(card);
     return shell;
   }
   ignoreEvent(event: Event) {
     const target = event.target as HTMLElement | null;
-    if (target?.closest(".folia-code-action-btn")) return true;
+    if (target?.closest(".folia-code-action-btn, .folia-code-fold-bar")) return true;
     return false;
   }
 }
@@ -1367,8 +1420,8 @@ function buildLineAndInlineDecorations(
             items.push({ from: line.from, to: markerEnd, kind: "mark", deco: Decoration.mark({ class: "cm-md-syntax" }) });
           }
 
-          // Hide or dim custom heading anchor IDs (`### 三级标题 {#id33}`)
-          const customIdM = /\s+\{#([A-Za-z0-9_\-\u4e00-\u9fa5]+)\}\s*$/.exec(text);
+          // Hide or dim custom heading anchor IDs (`### 三级标题 {#id33}` or `### 三级标题{#id33}`)
+          const customIdM = /\s*\{#([A-Za-z0-9_\-\u4e00-\u9fa5]+)\}\s*$/.exec(text);
           if (customIdM) {
             const idFrom = line.from + customIdM.index;
             const idTo = line.from + text.length;
@@ -2351,29 +2404,154 @@ function createBlockWidgetsField(cb: LivePreviewCallbacks) {
   });
 }
 
+const INLINE_PAIR_PATTERNS: readonly RegExp[] = [
+  /(\*\*\*)([^\n*]+?)(\*\*\*)/g,
+  /(\*\*)([^\n]+?)(\*\*)/g,
+  /(~~)([^\n]+?)(~~)/g,
+  /(==)([^\n]+?)(==)/g,
+  /(\+\+)([^\n]+?)(\+\+)/g,
+  /(`+)([^`\n]+?)\1/g,
+  /(\$)([^$\n]+?)(\$)/g,
+  /(?<!\*)(\*)(?!\*)([^\n*]+?)(?<!\*)(\*)(?!\*)/g,
+];
+
+const BLOCK_LINE_PREFIX_RE =
+  /^(\s*(?:(?:>\s*)+|#{1,6}\s+|(?:[-*+]|\d+\.)\s+(?:\[[ xX]\]\s+)?))/;
+
+/**
+ * When dragging across collapsed Live Preview text, balance:
+ * 1) Any half-included inline formatting pair (`**...**`, `~~...~~`, etc.) at the boundaries;
+ * 2) Leading hidden block prefixes (`> `, `>> `, `# `, `- `, `1. `) whenever the user drags
+ *    across multiple lines OR drags from the start to the end of a full line (so copy & delete
+ *    never leave stray `> ` / `# ` / `- ` behind).
+ */
+function balanceHalfSelectedInlineMarkers(
+  doc: EditorView["state"]["doc"],
+  from: number,
+  to: number
+): { from: number; to: number } {
+  let nextFrom = from;
+  let nextTo = to;
+
+  const fromLine = doc.lineAt(nextFrom);
+  const toLine = doc.lineAt(nextTo);
+
+  // 1) Balance half-included inline pairs on fromLine and toLine first
+  for (const re of INLINE_PAIR_PATTERNS) {
+    re.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(fromLine.text)) !== null) {
+      const openStart = fromLine.from + m.index;
+      const openEnd = openStart + m[1].length;
+      const closeEnd = openStart + m[0].length;
+      const closeStart = closeEnd - m[1].length;
+      if (nextFrom === openEnd && nextTo >= closeEnd) {
+        nextFrom = openStart;
+        break;
+      }
+      if (nextFrom <= openStart && nextTo === closeStart) {
+        nextTo = closeEnd;
+        break;
+      }
+    }
+  }
+
+  for (const re of INLINE_PAIR_PATTERNS) {
+    re.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(toLine.text)) !== null) {
+      const openStart = toLine.from + m.index;
+      const closeEnd = openStart + m[0].length;
+      const closeStart = closeEnd - m[1].length;
+      if (nextFrom <= openStart && nextTo === closeStart) {
+        nextTo = closeEnd;
+        break;
+      }
+    }
+  }
+
+  // 2) Include hidden leading block prefix (`> `, `# `, `- `, etc.) when dragging across
+  //    multiple lines OR dragging the entire line from visible start to line end.
+  const blockPrefixM = BLOCK_LINE_PREFIX_RE.exec(fromLine.text);
+  if (blockPrefixM) {
+    const afterPrefix = fromLine.from + blockPrefixM[1].length;
+    const isMultiLine = fromLine.number < toLine.number;
+    const reachedLineEnd = nextTo >= fromLine.to;
+    if (nextFrom === afterPrefix && (isMultiLine || reachedLineEnd)) {
+      nextFrom = fromLine.from;
+    }
+  }
+
+  return { from: nextFrom, to: nextTo };
+}
+
 export function createMarkdownLivePreviewExtension(cb: LivePreviewCallbacks): Extension {
   const inlinePlugin = ViewPlugin.fromClass(
     class {
       decorations: DecorationSet;
       private pointerSelecting = false;
+      private keepExpandedForSelection = false;
+      private lastMouseDownDetail = 1;
       private view: EditorView;
-      private onMouseDownBound: () => void;
+      private onMouseDownBound: (e: MouseEvent) => void;
       private onWindowMouseUpBound: () => void;
 
       constructor(view: EditorView) {
         this.view = view;
         this.decorations = buildLineAndInlineDecorations(view, cb, true);
 
-        this.onMouseDownBound = () => {
+        this.onMouseDownBound = (e: MouseEvent) => {
           this.pointerSelecting = true;
+          this.lastMouseDownDetail = e.detail;
+          // Check if the user is starting a drag on a line that is ALREADY expanded in raw source
+          // (e.g. clicked an image link first, then drags to select its URL).
+          const pos = this.view.posAtCoords({ x: e.clientX, y: e.clientY });
+          if (pos !== null) {
+            const clickedLine = this.view.state.doc.lineAt(pos).number;
+            const prevSel = this.view.state.selection.main;
+            const prevFromLine = this.view.state.doc.lineAt(prevSel.from).number;
+            const prevToLine = this.view.state.doc.lineAt(prevSel.to).number;
+            const wasLineExpanded =
+              (prevSel.empty && clickedLine === prevFromLine) ||
+              (this.keepExpandedForSelection &&
+                !prevSel.empty &&
+                clickedLine >= prevFromLine &&
+                clickedLine <= prevToLine);
+            this.keepExpandedForSelection = wasLineExpanded;
+          } else {
+            this.keepExpandedForSelection = false;
+          }
         };
         this.onWindowMouseUpBound = () => {
           if (!this.pointerSelecting) return;
           this.pointerSelecting = false;
           requestAnimationFrame(() => {
-            if (this.view.dom.isConnected) {
-              this.view.dispatch({ effects: refreshLivePreviewEffect.of(null) });
+            if (!this.view.dom.isConnected) return;
+            const sel = this.view.state.selection.main;
+            if (
+              cb.isLiveMode() &&
+              !this.keepExpandedForSelection &&
+              this.lastMouseDownDetail < 2 &&
+              !sel.empty
+            ) {
+              const balanced = balanceHalfSelectedInlineMarkers(
+                this.view.state.doc,
+                sel.from,
+                sel.to
+              );
+              if (balanced.from !== sel.from || balanced.to !== sel.to) {
+                const forward = sel.head >= sel.anchor;
+                this.view.dispatch({
+                  selection: {
+                    anchor: forward ? balanced.from : balanced.to,
+                    head: forward ? balanced.to : balanced.from,
+                  },
+                  effects: refreshLivePreviewEffect.of(null),
+                });
+                return;
+              }
             }
+            this.view.dispatch({ effects: refreshLivePreviewEffect.of(null) });
           });
         };
 
@@ -2385,6 +2563,10 @@ export function createMarkdownLivePreviewExtension(cb: LivePreviewCallbacks): Ex
         const forcedRefresh = update.transactions.some((tr) =>
           tr.effects.some((e) => e.is(refreshLivePreviewEffect))
         );
+
+        if (update.state.selection.main.empty) {
+          this.keepExpandedForSelection = false;
+        }
 
         if (
           this.pointerSelecting &&
@@ -2403,13 +2585,13 @@ export function createMarkdownLivePreviewExtension(cb: LivePreviewCallbacks): Ex
           update.focusChanged ||
           update.geometryChanged
         ) {
-          // Always keep lines touched by an active selection expanded in raw source
-          // so drag-selecting image links, formatted text, etc. remains clearly visible
-          // after releasing the mouse button.
+          // Obsidian-style Live Preview: dragging directly across collapsed lines keeps them
+          // cleanly rendered without popping unselected syntax markers outside the highlight;
+          // dragging on an already-expanded line (e.g. after clicking an image link) keeps it expanded.
           this.decorations = buildLineAndInlineDecorations(
             update.view,
             cb,
-            false
+            !this.keepExpandedForSelection
           );
         }
       }

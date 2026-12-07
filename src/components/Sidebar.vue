@@ -37,6 +37,7 @@ import {
   FolderOpen,
   FileUp,
   FileCode2,
+  AlertTriangle,
 } from "lucide-vue-next";
 import FileTreeNode from "./FileTreeNode.vue";
 import {
@@ -766,22 +767,94 @@ function handleOpenFile(node: FileNode) {
   void tabsStore.openFile(node.path, { workspaceId: node.workspaceId });
 }
 
+const ctxMenuElRef = ref<HTMLDivElement | null>(null);
+const wsSortPopoverRef = ref<HTMLDivElement | null>(null);
+const wsSortPopover = reactive<{
+  visible: boolean;
+  x: number;
+  y: number;
+  workspace: WorkspaceEntry | null;
+}>({
+  visible: false,
+  x: 0,
+  y: 0,
+  workspace: null,
+});
+
+function clampMenuToViewport(
+  el: HTMLElement | null,
+  rawX: number,
+  rawY: number,
+  target: { x: number; y: number }
+) {
+  if (!el) return;
+  const margin = 8;
+  const rect = el.getBoundingClientRect();
+  const maxX = Math.max(margin, window.innerWidth - rect.width - margin);
+  const maxY = Math.max(margin, window.innerHeight - rect.height - margin);
+  target.x = Math.max(margin, Math.min(rawX, maxX));
+  target.y = Math.max(margin, Math.min(rawY, maxY));
+}
+
 function openNodeContextMenu(payload: { event: MouseEvent; node: FileNode }) {
-  const estHeight = payload.node.kind === "folder" ? 470 : 320;
+  wsSortPopover.visible = false;
   ctxMenu.visible = true;
-  ctxMenu.x = Math.min(payload.event.clientX, window.innerWidth - 225);
-  ctxMenu.y = Math.max(8, Math.min(payload.event.clientY, window.innerHeight - estHeight));
+  ctxMenu.x = Math.max(8, Math.min(payload.event.clientX, window.innerWidth - 244));
+  ctxMenu.y = Math.max(8, payload.event.clientY);
   ctxMenu.node = payload.node;
   ctxMenu.workspace = wsStore.workspaces.find((w) => w.id === payload.node.workspaceId) ?? null;
+  void nextTick(() => {
+    clampMenuToViewport(ctxMenuElRef.value, payload.event.clientX, payload.event.clientY, ctxMenu);
+  });
 }
 
 function openWorkspaceContextMenu(event: MouseEvent, ws: WorkspaceEntry) {
   event.preventDefault();
+  wsSortPopover.visible = false;
   ctxMenu.visible = true;
-  ctxMenu.x = Math.min(event.clientX, window.innerWidth - 245);
-  ctxMenu.y = Math.max(8, Math.min(event.clientY, window.innerHeight - 480));
+  ctxMenu.x = Math.max(8, Math.min(event.clientX, window.innerWidth - 244));
+  ctxMenu.y = Math.max(8, event.clientY);
   ctxMenu.node = ws.tree;
   ctxMenu.workspace = ws;
+  void nextTick(() => {
+    clampMenuToViewport(ctxMenuElRef.value, event.clientX, event.clientY, ctxMenu);
+  });
+}
+
+function openWorkspaceSortPopover(event: MouseEvent, ws: WorkspaceEntry) {
+  ctxMenu.visible = false;
+  const btn = event.currentTarget as HTMLElement | null;
+  const rect = btn?.getBoundingClientRect();
+  const rawX = rect ? rect.left : event.clientX;
+  const rawY = rect ? rect.bottom + 4 : event.clientY;
+  wsSortPopover.workspace = ws;
+  wsSortPopover.x = Math.max(8, rawX);
+  wsSortPopover.y = Math.max(8, rawY);
+  wsSortPopover.visible = true;
+  void nextTick(() => {
+    clampMenuToViewport(wsSortPopoverRef.value, rawX, rawY, wsSortPopover);
+  });
+}
+
+function handleSetPopoverWorkspaceSort(order: SortOrder | null) {
+  const ws = wsSortPopover.workspace;
+  wsSortPopover.visible = false;
+  if (!ws) return;
+  wsStore.setWorkspaceSortOrder(ws.id, order);
+  tabsStore.showToast(
+    order
+      ? t("sort.wsSortChanged", { name: ws.name, label: sortOrderLabel(order) })
+      : t("sort.wsSortReset", { name: ws.name })
+  );
+}
+
+async function handleRelocateWorkspace(ws: WorkspaceEntry) {
+  const oldRootPath = ws.rootPath;
+  const nextPath = await wsStore.relocateWorkspace(ws.id);
+  if (nextPath) {
+    tabsStore.handlePathRenamed(oldRootPath, nextPath);
+    tabsStore.showToast(t("sidebar.wsRelocatedToast", { path: nextPath }));
+  }
 }
 
 function closeContextMenu() {
@@ -1466,35 +1539,15 @@ async function handleDropMove(payload: { srcPath: string; destDir: string }) {
             >
               <ChevronDown v-if="!ws.collapsed" :size="14" class="ws-chevron" />
               <ChevronRight v-else :size="14" class="ws-chevron" />
-              <span class="ws-name">{{ ws.name }}</span>
-              <span
-                v-if="ws.sortOrder"
-                class="ws-sort-icon"
-                @click.stop="openWorkspaceContextMenu($event, ws)"
-                :data-tip="t('sort.wsSortTip', { label: sortOrderLabel(ws.sortOrder) })"
-              >
-                <ArrowDownAZ v-if="ws.sortOrder === 'name-asc'" :size="13" />
-                <ArrowDownZA v-else-if="ws.sortOrder === 'name-desc'" :size="13" />
-                <ClockArrowDown v-else-if="ws.sortOrder === 'mtime-desc'" :size="13" />
-                <ClockArrowUp v-else-if="ws.sortOrder === 'mtime-asc'" :size="13" />
-                <GripVertical v-else :size="13" />
-              </span>
+              <AlertTriangle v-if="ws.missing" :size="13" class="ws-missing-ico" />
+              <span class="ws-name" :class="{ 'is-missing': ws.missing }">{{ ws.name }}</span>
               <div class="ws-actions" @click.stop>
                 <button
-                  v-if="wsStore.workspaces.length > 1 && wsIdx > 0"
-                  class="ws-action-btn ws-move-btn"
-                  @click="wsStore.moveWorkspace(wsIdx, wsIdx - 1)"
-                  :data-tip="t('sidebar.moveWsUp')"
+                  class="ws-action-btn"
+                  @click="triggerNewNote(ws.rootPath, ws.id)"
+                  :data-tip="t('sidebar.newNoteInWsTip')"
                 >
-                  <ArrowUp :size="13" />
-                </button>
-                <button
-                  v-if="wsStore.workspaces.length > 1 && wsIdx < wsStore.workspaces.length - 1"
-                  class="ws-action-btn ws-move-btn"
-                  @click="wsStore.moveWorkspace(wsIdx, wsIdx + 1)"
-                  :data-tip="t('sidebar.moveWsDown')"
-                >
-                  <ArrowDown :size="13" />
+                  <FilePlus :size="14" :stroke-width="2" />
                 </button>
                 <button
                   class="ws-action-btn"
@@ -1504,11 +1557,16 @@ async function handleDropMove(payload: { srcPath: string; destDir: string }) {
                   <Terminal :size="14" :stroke-width="2" />
                 </button>
                 <button
-                  class="ws-action-btn"
-                  @click="triggerNewNote(ws.rootPath, ws.id)"
-                  :data-tip="t('sidebar.newNoteInWsTip')"
+                  v-if="ws.sortOrder"
+                  class="ws-action-btn is-sort-active"
+                  @click="openWorkspaceSortPopover($event, ws)"
+                  :data-tip="t('sort.wsSortTip', { label: sortOrderLabel(ws.sortOrder) })"
                 >
-                  <FilePlus :size="14" :stroke-width="2" />
+                  <ArrowDownAZ v-if="ws.sortOrder === 'name-asc'" :size="14" :stroke-width="2" />
+                  <ArrowDownZA v-else-if="ws.sortOrder === 'name-desc'" :size="14" :stroke-width="2" />
+                  <ClockArrowDown v-else-if="ws.sortOrder === 'mtime-desc'" :size="14" :stroke-width="2" />
+                  <ClockArrowUp v-else-if="ws.sortOrder === 'mtime-asc'" :size="14" :stroke-width="2" />
+                  <GripVertical v-else :size="14" :stroke-width="2" />
                 </button>
                 <button
                   class="ws-action-btn danger"
@@ -1516,6 +1574,22 @@ async function handleDropMove(payload: { srcPath: string; destDir: string }) {
                   :data-tip="t('sidebar.removeWsTip')"
                 >
                   <X :size="14" :stroke-width="2.1" />
+                </button>
+              </div>
+            </div>
+
+            <div v-if="!ws.collapsed && ws.missing" class="ws-missing-card">
+              <div class="ws-missing-title">
+                <AlertTriangle :size="13" />
+                <span>{{ t("sidebar.wsMissingBanner") }}</span>
+              </div>
+              <div class="ws-missing-path" :title="ws.rootPath">{{ ws.rootPath }}</div>
+              <div class="ws-missing-actions">
+                <button class="ws-missing-btn primary" @click="handleRelocateWorkspace(ws)">
+                  {{ t("sidebar.wsRelocateBtn") }}
+                </button>
+                <button class="ws-missing-btn" @click="wsStore.removeWorkspace(ws.id)">
+                  {{ t("sidebar.wsRemoveBtn") }}
                 </button>
               </div>
             </div>
@@ -1553,8 +1627,12 @@ async function handleDropMove(payload: { srcPath: string; destDir: string }) {
             :key="group.path"
             class="search-file-group"
           >
-            <div class="search-file-title" :title="group.path">
-              <span>{{ group.fileName }}</span>
+            <div
+              class="search-file-title"
+              :title="group.path"
+              @click="tabsStore.openFile(group.path, { workspaceId: group.workspaceId })"
+            >
+              <span class="search-file-name">{{ group.fileName }}</span>
               <span class="badge">{{ group.items.length }}</span>
             </div>
             <div
@@ -1592,7 +1670,7 @@ async function handleDropMove(payload: { srcPath: string; destDir: string }) {
     <!-- Context Menu & Prompt Dialog -->
     <Teleport to="body">
       <div v-if="ctxMenu.visible" class="ctx-backdrop" @click="closeContextMenu" @contextmenu.prevent="closeContextMenu">
-        <div class="ctx-menu" :style="{ left: `${ctxMenu.x}px`, top: `${ctxMenu.y}px` }" @click.stop>
+        <div ref="ctxMenuElRef" class="ctx-menu" :style="{ left: `${ctxMenu.x}px`, top: `${ctxMenu.y}px` }" @click.stop>
           <div
             v-if="ctxIsWorkspaceRoot && ctxMenu.workspace"
             class="ctx-path-box"
@@ -1695,6 +1773,44 @@ async function handleDropMove(payload: { srcPath: string; destDir: string }) {
             <div class="ctx-sep" />
             <button class="ctx-item danger" @click="handleDeleteNode()"><Trash2 :size="14" /> {{ t("sidebar.ctxDeleteTrash") }}</button>
           </template>
+        </div>
+      </div>
+
+      <!-- Compact Workspace Independent Sort Popover -->
+      <div
+        v-if="wsSortPopover.visible && wsSortPopover.workspace"
+        class="ctx-backdrop"
+        @click="wsSortPopover.visible = false"
+        @contextmenu.prevent="wsSortPopover.visible = false"
+      >
+        <div
+          ref="wsSortPopoverRef"
+          class="ctx-menu ws-sort-popover"
+          :style="{ left: `${wsSortPopover.x}px`, top: `${wsSortPopover.y}px` }"
+          @click.stop
+        >
+          <div class="ctx-section-label">
+            <ArrowUpDown :size="12" />
+            <span>{{ t("sort.wsSortTitle") }}</span>
+          </div>
+          <button
+            class="ctx-item ctx-sort-item"
+            :class="{ 'is-checked': !wsSortPopover.workspace.sortOrder }"
+            @click="handleSetPopoverWorkspaceSort(null)"
+          >
+            <span class="ctx-check"><Check v-if="!wsSortPopover.workspace.sortOrder" :size="13" /></span>
+            <span>{{ t("sort.followGlobal") }}</span>
+          </button>
+          <button
+            v-for="opt in SORT_MENU_OPTIONS"
+            :key="opt.value"
+            class="ctx-item ctx-sort-item"
+            :class="{ 'is-checked': wsSortPopover.workspace.sortOrder === opt.value }"
+            @click="handleSetPopoverWorkspaceSort(opt.value)"
+          >
+            <span class="ctx-check"><Check v-if="wsSortPopover.workspace.sortOrder === opt.value" :size="13" /></span>
+            <span>{{ opt.label }}</span>
+          </button>
         </div>
       </div>
 
@@ -2336,10 +2452,73 @@ async function handleDropMove(payload: { srcPath: string; destDir: string }) {
   border-color: var(--sidebar-border);
   color: var(--accent);
 }
+.ws-action-btn.is-sort-active {
+  color: var(--accent);
+}
 .ws-action-btn.danger:hover {
   background: color-mix(in srgb, var(--danger) 14%, transparent);
   border-color: color-mix(in srgb, var(--danger) 35%, transparent);
   color: var(--danger);
+}
+.ws-missing-ico {
+  color: #d97706;
+  flex-shrink: 0;
+}
+.ws-name.is-missing {
+  color: #d97706;
+}
+.ws-missing-card {
+  margin: 4px 8px 6px 14px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(217, 119, 6, 0.35);
+  background: rgba(217, 119, 6, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.ws-missing-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #d97706;
+}
+.ws-missing-path {
+  font-size: 11px;
+  font-family: var(--font-code);
+  color: var(--sidebar-text-muted);
+  word-break: break-all;
+  line-height: 1.35;
+}
+.ws-missing-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+.ws-missing-btn {
+  padding: 3px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--sidebar-border);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.ws-missing-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.ws-missing-btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+.ws-missing-btn.primary:hover {
+  opacity: 0.9;
+  color: #ffffff;
 }
 
 .empty-ws {
@@ -2366,10 +2545,24 @@ async function handleDropMove(payload: { srcPath: string; destDir: string }) {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
   font-size: 12px;
   font-weight: 600;
-  padding: 3px 6px;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
   color: var(--sidebar-text);
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+.search-file-title:hover {
+  background: var(--sidebar-hover);
+  color: var(--accent);
+}
+.search-file-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .badge {
   font-size: 10.5px;
@@ -2477,7 +2670,8 @@ async function handleDropMove(payload: { srcPath: string; destDir: string }) {
 
 /* Context Menu & Prompt */
 .ctx-backdrop { position: fixed; inset: 0; z-index: 3000; }
-.ctx-menu { position: fixed; width: 236px; background: var(--bg-elevated); border: 1px solid var(--border-color); border-radius: var(--radius-md); box-shadow: var(--shadow-md); padding: 5px; display: flex; flex-direction: column; gap: 1px; }
+.ctx-menu { position: fixed; width: 236px; max-height: calc(100vh - 16px); overflow-y: auto; background: var(--bg-elevated); border: 1px solid var(--border-color); border-radius: var(--radius-md); box-shadow: var(--shadow-md); padding: 5px; display: flex; flex-direction: column; gap: 1px; }
+.ws-sort-popover { width: 204px; }
 .ctx-path-box { padding: 6px 9px; margin-bottom: 3px; border-radius: var(--radius-sm); background: var(--bg-surface); border: 1px solid var(--border-color); cursor: pointer; transition: border-color 0.12s, background 0.12s; }
 .ctx-path-box:hover { border-color: var(--accent); background: var(--accent-soft); }
 .ctx-path-val { font-size: 11.5px; font-family: var(--font-code); color: var(--text-primary); word-break: break-all; line-height: 1.35; }

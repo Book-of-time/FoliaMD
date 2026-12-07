@@ -60,6 +60,7 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
+  (e: "export-markdown", tabId: string): void;
   (e: "export-html", tabId: string): void;
   (e: "export-pdf", tabId: string): void;
   (e: "export-word", tabId: string): void;
@@ -1275,6 +1276,7 @@ defineExpose({ scrollTop, scrollBottom, openFindBar });
                     @cursor-change="(c) => (cursorInfo = c)"
                     @scroll-ratio="(r) => (editorScrollRatio = r)"
                     @image-lightbox="(p) => emit('image-lightbox', p)"
+                    @save-as-markdown="emit('export-markdown', activeTab.id)"
                   />
                 </KeepAlive>
               </div>
@@ -1516,6 +1518,15 @@ defineExpose({ scrollTop, scrollBottom, openFindBar });
           >
             <Check :size="14" />
             <span>{{ t("editor.tabMergeSelected", { count: tabsStore.selectedSplitTabIds.length }) }}</span>
+          </button>
+
+          <button
+            v-if="tabCtx.tab.kind === 'markdown'"
+            class="tab-ctx-item"
+            @click="emit('export-markdown', tabCtx.tab.id); closeTabContextMenu()"
+          >
+            <Download :size="14" />
+            <span>{{ t("editor.exportMarkdownItem") }}</span>
           </button>
 
           <div class="tab-ctx-sep" />

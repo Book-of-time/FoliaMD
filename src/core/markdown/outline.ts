@@ -7,7 +7,7 @@ export interface HeadingItem {
   customId?: string;
 }
 
-export const HEADING_CUSTOM_ID_RE = /\s+\{#([A-Za-z0-9_\-\u4e00-\u9fa5]+)\}\s*$/;
+export const HEADING_CUSTOM_ID_RE = /\s*\{#([A-Za-z0-9_\-\u4e00-\u9fa5]+)\}\s*$/;
 
 export function slugifyHeading(text: string): string {
   return text

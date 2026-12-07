@@ -56,6 +56,12 @@ function preprocessMarkdown(raw: string): string {
     const label = alt ? String(alt).trim() : cleanTarget;
     return `![${label}](${cleanTarget})`;
   });
+  // Convert in-document anchor wikilinks `[[#heading]]` or `[[#my-id|Label]]` to standard anchor links
+  text = text.replace(/(?<!!)\[\[#([^\]|\n]+)(?:\|([^\]\n]*))?\]\]/g, (_m, anchor, alias) => {
+    const cleanAnchor = String(anchor).trim();
+    const label = alias && String(alias).trim() ? String(alias).trim() : cleanAnchor;
+    return `[${label}](#${encodeURIComponent(cleanAnchor)})`;
+  });
   // Highlight ==text==, underline ++text++, sub/sup, and footnotes
   text = text.replace(/==([^=\n]+)==/g, "<mark>$1</mark>");
   text = text.replace(/\+\+([^+\n]+)\+\+/g, "<u>$1</u>");
@@ -130,9 +136,17 @@ async function enhanceRenderedDom() {
       e.preventDefault();
       let id = href.slice(1);
       try { id = decodeURIComponent(id); } catch { /* keep */ }
+      const lowerId = id.toLowerCase();
+      const slugId = slugifyHeading(id);
       const target =
         root.querySelector(`[id="${CSS.escape(id)}"]`) ??
-        root.querySelector(`[id="${CSS.escape(slugifyHeading(id))}"]`);
+        root.querySelector(`[name="${CSS.escape(id)}"]`) ??
+        (slugId ? root.querySelector(`[id="${CSS.escape(slugId)}"]`) : null) ??
+        Array.from(root.querySelectorAll<HTMLElement>("[id], [name]")).find((el) => {
+          const v = (el.getAttribute("id") || el.getAttribute("name") || "").toLowerCase();
+          return v === lowerId || (slugId && v === slugId);
+        }) ??
+        null;
       target?.scrollIntoView({ behavior: "smooth", block: "start" });
     });
   }
@@ -192,23 +206,45 @@ async function enhanceRenderedDom() {
     }
   }
 
-  // 2.5) Syntax-highlight non-Mermaid fenced code blocks with CodeMirror/Lezer parsers
+  // 2.5) Syntax-highlight non-Mermaid fenced code blocks with CodeMirror/Lezer parsers & auto-fold >20 lines
   const codeBlocks = Array.from(root.querySelectorAll("pre > code"));
   for (const codeEl of codeBlocks) {
     const cls = codeEl.className || "";
     const langM = /\blanguage-([^\s]+)/i.exec(cls);
     const lang = langM?.[1] ?? "";
-    if (!lang || /^mermaid$/i.test(lang)) continue;
+    if (/^mermaid$/i.test(lang)) continue;
     const rawCode = codeEl.textContent ?? "";
-    codeEl.classList.add("folia-hl-code");
-    const highlighted = highlightCodeBlock(rawCode, lang);
-    codeEl.innerHTML = highlighted.lines.join("\n");
-    if (highlighted.pending) {
-      void highlighted.pending.then((readyLines) => {
-        if (codeEl.isConnected) {
-          codeEl.innerHTML = readyLines.join("\n");
-        }
+    const lineCount = rawCode.replace(/\n$/, "").split("\n").length;
+    if (lang) {
+      codeEl.classList.add("folia-hl-code");
+      const highlighted = highlightCodeBlock(rawCode, lang);
+      codeEl.innerHTML = highlighted.lines.join("\n");
+      if (highlighted.pending) {
+        void highlighted.pending.then((readyLines) => {
+          if (codeEl.isConnected) {
+            codeEl.innerHTML = readyLines.join("\n");
+          }
+        });
+      }
+    }
+    const preEl = codeEl.parentElement;
+    if (preEl && lineCount > 20 && !preEl.parentElement?.classList.contains("folia-preview-code-wrap")) {
+      const wrap = document.createElement("div");
+      wrap.className = "folia-preview-code-wrap is-folded";
+      preEl.parentNode?.insertBefore(wrap, preEl);
+      wrap.appendChild(preEl);
+      const hiddenCount = lineCount - 3;
+      const toggleBtn = document.createElement("button");
+      toggleBtn.type = "button";
+      toggleBtn.className = "folia-preview-code-fold-bar";
+      toggleBtn.textContent = `展开剩余 ${hiddenCount} 行（共 ${lineCount} 行）`;
+      toggleBtn.addEventListener("click", () => {
+        const folded = wrap.classList.toggle("is-folded");
+        toggleBtn.textContent = folded
+          ? `展开剩余 ${hiddenCount} 行（共 ${lineCount} 行）`
+          : `收起代码块（共 ${lineCount} 行）`;
       });
+      wrap.appendChild(toggleBtn);
     }
   }
 

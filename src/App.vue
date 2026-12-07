@@ -407,6 +407,23 @@ async function hydrateApp() {
   }
 }
 
+async function handleExportMarkdown(tabId?: string) {
+  const tab = tabId ? tabsStore.allOpenTabs.find((t) => t.id === tabId) : tabsStore.activeTab;
+  if (!tab || tab.kind !== "markdown") {
+    tabsStore.showToast(t("app.needMarkdownDoc"));
+    return;
+  }
+  const defaultName = tab.name.replace(/\.[^.]+$/, "") + ".md";
+  const target = await ipc.pickSaveMarkdownDialog(defaultName);
+  if (!target) return;
+  try {
+    await ipc.exportHtmlFile(target, tab.content);
+    tabsStore.showToast(t("app.exportedHtml", { path: target }));
+  } catch (err) {
+    tabsStore.showToast(t("app.exportHtmlFailed", { msg: parseIpcError(err).message }), 3500);
+  }
+}
+
 async function handleExportHtml(tabId?: string) {
   const tab = tabId ? tabsStore.allOpenTabs.find((t) => t.id === tabId) : tabsStore.activeTab;
   if (!tab || tab.kind !== "markdown") {
@@ -642,6 +659,7 @@ function stopSidebarResize() {
 onMounted(async () => {
   registerConfigPersistHook(() => void persistFullConfig());
   window.addEventListener("keydown", handleGlobalKeydown);
+  window.addEventListener("focus", handleWindowFocusCheck);
   window.addEventListener("beforeunload", () => void persistFullConfig());
 
   gestureCtrl = new MouseGestureController({
@@ -761,6 +779,10 @@ onMounted(async () => {
   }
 
   await hydrateApp();
+  const initialMissing = wsStore.workspaces.filter((w) => w.missing);
+  if (initialMissing.length > 0) {
+    tabsStore.showToast(t("sidebar.wsMissingToast", { name: initialMissing[0].name }), 6000);
+  }
   if (isTauriRuntime()) {
     const cliFiles = await ipc.takePendingOpenFiles().catch(() => []);
     if (cliFiles.length > 0) {
@@ -793,8 +815,22 @@ onMounted(async () => {
   }
 });
 
+let focusHealthTimer: ReturnType<typeof setTimeout> | null = null;
+function handleWindowFocusCheck() {
+  if (!isTauriRuntime() || isHydrating || wsStore.workspaces.length === 0) return;
+  if (focusHealthTimer) clearTimeout(focusHealthTimer);
+  focusHealthTimer = setTimeout(async () => {
+    const newlyMissing = await wsStore.checkWorkspacesHealth();
+    if (newlyMissing.length > 0) {
+      tabsStore.showToast(t("sidebar.wsMissingToast", { name: newlyMissing[0].name }), 6000);
+    }
+  }, 450);
+}
+
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", handleGlobalKeydown);
+  window.removeEventListener("focus", handleWindowFocusCheck);
+  if (focusHealthTimer) clearTimeout(focusHealthTimer);
   gestureCtrl?.unmount();
   unlistenExternal?.();
   unlistenTree?.();
@@ -889,6 +925,7 @@ onBeforeUnmount(() => {
                 sidebarVisible = true;
                 if (settings.state.sidebarAutoHide) openAutoHideSidebar();
               "
+              @export-markdown="handleExportMarkdown"
               @export-html="handleExportHtml"
               @export-pdf="handleExportPdf"
               @export-word="handleExportWord"

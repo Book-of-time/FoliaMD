@@ -1446,23 +1446,55 @@ export const useTabsStore = defineStore("tabs", () => {
 
   function handlePathRenamed(oldPath: string, newPath: string) {
     const oldNorm = normPath(oldPath);
+    const settings = useSettingsStore();
     for (const pane of panes.value) {
       for (const tab of pane.tabs) {
         if (tab.kind === "terminal") continue;
         const curNorm = normPath(tab.path);
+        let updatedPath: string | null = null;
         if (curNorm === oldNorm) {
-          const wasActive = pane.activeTabId === tab.id;
-          tab.path = newPath;
-          tab.name = fileNameFromPath(newPath);
-          tab.id = `${pane.id}::${newPath}`;
-          if (wasActive) pane.activeTabId = tab.id;
+          updatedPath = newPath;
         } else if (curNorm.startsWith(`${oldNorm}/`)) {
           const suffix = tab.path.slice(oldPath.length);
-          const updated = `${newPath}${suffix}`;
-          const wasActive = pane.activeTabId === tab.id;
-          tab.path = updated;
-          tab.id = `${pane.id}::${updated}`;
-          if (wasActive) pane.activeTabId = tab.id;
+          updatedPath = `${newPath}${suffix}`;
+        }
+        if (!updatedPath) continue;
+
+        const oldTabId = tab.id;
+        const oldTabPath = tab.path;
+        const wasActive = pane.activeTabId === oldTabId;
+
+        const prevAuto = autoSaveTimers.get(oldTabId);
+        if (prevAuto) {
+          clearTimeout(prevAuto);
+          autoSaveTimers.delete(oldTabId);
+        }
+        const prevRec = recoveryTimers.get(oldTabId);
+        if (prevRec) {
+          clearTimeout(prevRec);
+          recoveryTimers.delete(oldTabId);
+        }
+
+        tab.path = updatedPath;
+        if (curNorm === oldNorm) {
+          tab.name = fileNameFromPath(updatedPath);
+        }
+        tab.id = `${pane.id}::${updatedPath}`;
+        tab.externalConflict = null;
+        if (wasActive) pane.activeTabId = tab.id;
+
+        // Clean up any stale recovery draft tied to the old path
+        recoveryDrafts.value = recoveryDrafts.value.filter(
+          (d) => normPath(d.path) !== normPath(oldTabPath)
+        );
+        void ipc.deleteRecoveryDraft(oldTabPath).catch(() => {});
+
+        // Resume auto-save for already-edited tabs under their new valid path
+        if (tab.dirty) {
+          scheduleRecoveryDraft(tab);
+          if (settings.state.autoSaveEnabled) {
+            scheduleAutoSave(tab);
+          }
         }
       }
     }
@@ -1491,14 +1523,30 @@ export const useTabsStore = defineStore("tabs", () => {
   }
 
   async function restoreRecoveryDraft(draft: RecoveryDraft) {
-    const tab = await openFile(draft.path);
+    const tab = await openFile(draft.path, { silent: true });
     if (tab) {
       tab.content = draft.content;
       tab.dirty = true;
-      showToast(`已恢复未保存草稿: ${tab.name}`);
+      showToast(`已恢复未保存编辑内容: ${tab.name}`);
+      recoveryDrafts.value = recoveryDrafts.value.filter((d) => d.path !== draft.path);
+      void ipc.deleteRecoveryDraft(draft.path).catch(() => {});
+      return;
     }
-    recoveryDrafts.value = recoveryDrafts.value.filter((d) => d.path !== draft.path);
-    void ipc.deleteRecoveryDraft(draft.path).catch(() => {});
+    const fallbackName = fileNameFromPath(draft.path) || "recovered.md";
+    const target = await ipc.pickSaveMarkdownDialog(fallbackName);
+    if (!target) {
+      showToast(t("app.recoveryMissingPathTip", { name: fallbackName }), 5000);
+      return;
+    }
+    try {
+      await ipc.exportHtmlFile(target, draft.content);
+      recoveryDrafts.value = recoveryDrafts.value.filter((d) => d.path !== draft.path);
+      void ipc.deleteRecoveryDraft(draft.path).catch(() => {});
+      await openFile(target, { silent: true });
+      showToast(t("app.exportedHtml", { path: target }), 3500);
+    } catch (err) {
+      showToast(t("app.exportHtmlFailed", { msg: parseIpcError(err).message }), 5000);
+    }
   }
 
   async function restoreLayout(layout: SavedWorkspaceLayout): Promise<void> {
