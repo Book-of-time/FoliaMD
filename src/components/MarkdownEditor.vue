@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
+import { nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from "vue";
 import { Compartment, EditorState } from "@codemirror/state";
 import {
   EditorView,
@@ -27,7 +27,16 @@ import {
   setSearchQuery,
 } from "@codemirror/search";
 import { autocompletion } from "@codemirror/autocomplete";
-import { ChevronDown, ChevronRight } from "lucide-vue-next";
+import {
+  ChevronDown,
+  ChevronRight,
+  Scissors,
+  Copy,
+  ClipboardPaste,
+  CheckSquare,
+  Search,
+  Download,
+} from "lucide-vue-next";
 import {
   createMarkdownLivePreviewExtension,
   refreshLivePreviewEffect,
@@ -80,6 +89,7 @@ const emit = defineEmits<{
   (e: "cursor-change", info: { line: number; col: number; words: number; chars: number }): void;
   (e: "image-lightbox", payload: { src: string; alt: string }): void;
   (e: "scroll-ratio", ratio: number): void;
+  (e: "save-as-markdown"): void;
 }>();
 
 const settings = useSettingsStore();
@@ -173,11 +183,6 @@ async function handleLinkNavigation(href: string, isWiki: boolean) {
     try { await ipc.openExternalUrl(target); } catch { window.open(target, "_blank"); }
     return;
   }
-  if (target.startsWith("#")) {
-    jumpToHeadingSlug(target.slice(1));
-    return;
-  }
-
   if (isWiki) {
     const parsed = parseWikilinkTarget(target);
     if (!parsed.filePart && parsed.anchor) {
@@ -192,6 +197,11 @@ async function handleLinkNavigation(href: string, isWiki: boolean) {
     } else {
       tabsStore.showToast(t("editor.noteNotFound", { name: parsed.filePart || target }));
     }
+    return;
+  }
+
+  if (target.startsWith("#")) {
+    jumpToHeadingSlug(target.slice(1));
     return;
   }
 
@@ -214,9 +224,10 @@ async function handleLinkNavigation(href: string, isWiki: boolean) {
 
 function jumpToHeadingSlug(slug: string) {
   if (!view) return;
-  const lineNo = findAnchorLine(props.tab.content, slug);
+  const docText = view.state.doc.toString();
+  const lineNo = findAnchorLine(docText, slug);
   if (lineNo !== null) {
-    scrollToLine(lineNo);
+    scrollToLine(lineNo, "start");
   } else {
     tabsStore.showToast(t("editor.anchorNotFound", { slug }));
   }
@@ -452,6 +463,106 @@ function syncSearchToEditor(jumpToNearest = false) {
     }
   }
   recomputeFindCounts(q);
+}
+
+// Custom editor context menu (replaces WebView native menu)
+const editorCtxRef = ref<HTMLDivElement | null>(null);
+const editorCtx = reactive({
+  visible: false,
+  x: 0,
+  y: 0,
+  hasSelection: false,
+});
+
+function openEditorContextMenu(e: MouseEvent) {
+  if (!view) return;
+  const sel = view.state.selection.main;
+  editorCtx.hasSelection = !sel.empty;
+  editorCtx.x = Math.max(8, Math.min(e.clientX, window.innerWidth - 210));
+  editorCtx.y = Math.max(8, e.clientY);
+  editorCtx.visible = true;
+  void nextTick(() => {
+    const el = editorCtxRef.value;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const margin = 8;
+    editorCtx.x = Math.max(margin, Math.min(e.clientX, window.innerWidth - rect.width - margin));
+    editorCtx.y = Math.max(margin, Math.min(e.clientY, window.innerHeight - rect.height - margin));
+  });
+}
+
+function closeEditorContextMenu() {
+  editorCtx.visible = false;
+}
+
+async function handleCtxCopy() {
+  closeEditorContextMenu();
+  if (!view) return;
+  const sel = view.state.selection.main;
+  if (sel.empty) return;
+  const text = view.state.sliceDoc(sel.from, sel.to);
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    document.execCommand("copy");
+  }
+  view.focus();
+}
+
+async function handleCtxCut() {
+  closeEditorContextMenu();
+  if (!view || props.tab.readOnly) return;
+  const sel = view.state.selection.main;
+  if (sel.empty) return;
+  const text = view.state.sliceDoc(sel.from, sel.to);
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    document.execCommand("cut");
+  }
+  view.dispatch({
+    changes: { from: sel.from, to: sel.to, insert: "" },
+    selection: { anchor: sel.from },
+  });
+  view.focus();
+}
+
+async function handleCtxPaste() {
+  closeEditorContextMenu();
+  if (!view || props.tab.readOnly) return;
+  try {
+    const text = await navigator.clipboard.readText();
+    if (text) {
+      const sel = view.state.selection.main;
+      view.dispatch({
+        changes: { from: sel.from, to: sel.to, insert: text },
+        selection: { anchor: sel.from + text.length },
+      });
+      view.focus();
+      return;
+    }
+  } catch {
+    // Fallback to native paste command if clipboard readText is blocked
+  }
+  view.focus();
+  document.execCommand("paste");
+}
+
+function handleCtxSelectAll() {
+  closeEditorContextMenu();
+  if (!view) return;
+  view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } });
+  view.focus();
+}
+
+function handleCtxFindReplace() {
+  closeEditorContextMenu();
+  openFindBar(true);
+}
+
+function handleCtxSaveAsMarkdown() {
+  closeEditorContextMenu();
+  emit("save-as-markdown");
 }
 
 function openFindBar(withReplace = false) {
@@ -1050,7 +1161,7 @@ watch(() => props.tab.jumpNonce, () => {
         @replace-all="handleReplaceAll"
         @close="closeFindBar"
       />
-      <div ref="hostRef" class="cm-host" />
+      <div ref="hostRef" class="cm-host" @contextmenu.prevent="openEditorContextMenu" />
       <Minimap
         v-if="settings.state.showMinimap && !tab.isLarge"
         :content="tab.content"
@@ -1060,6 +1171,69 @@ watch(() => props.tab.jumpNonce, () => {
         @seek="handleMinimapSeek"
       />
     </div>
+
+    <Teleport to="body">
+      <div
+        v-if="editorCtx.visible"
+        class="ed-ctx-backdrop"
+        @click="closeEditorContextMenu"
+        @contextmenu.prevent="closeEditorContextMenu"
+      >
+        <div
+          ref="editorCtxRef"
+          class="ed-ctx-menu"
+          :style="{ left: `${editorCtx.x}px`, top: `${editorCtx.y}px` }"
+          @click.stop
+        >
+          <button
+            class="ed-ctx-item"
+            :disabled="!editorCtx.hasSelection || tab.readOnly"
+            @click="handleCtxCut"
+          >
+            <Scissors :size="14" />
+            <span class="ed-ctx-label">{{ t("editor.ctxCut") }}</span>
+            <span class="ed-ctx-kbd">Ctrl+X</span>
+          </button>
+          <button
+            class="ed-ctx-item"
+            :disabled="!editorCtx.hasSelection"
+            @click="handleCtxCopy"
+          >
+            <Copy :size="14" />
+            <span class="ed-ctx-label">{{ t("editor.ctxCopy") }}</span>
+            <span class="ed-ctx-kbd">Ctrl+C</span>
+          </button>
+          <button
+            class="ed-ctx-item"
+            :disabled="tab.readOnly"
+            @click="handleCtxPaste"
+          >
+            <ClipboardPaste :size="14" />
+            <span class="ed-ctx-label">{{ t("editor.ctxPaste") }}</span>
+            <span class="ed-ctx-kbd">Ctrl+V</span>
+          </button>
+          <button class="ed-ctx-item" @click="handleCtxSelectAll">
+            <CheckSquare :size="14" />
+            <span class="ed-ctx-label">{{ t("editor.ctxSelectAll") }}</span>
+            <span class="ed-ctx-kbd">Ctrl+A</span>
+          </button>
+          <div class="ed-ctx-sep" />
+          <button class="ed-ctx-item" @click="handleCtxFindReplace">
+            <Search :size="14" />
+            <span class="ed-ctx-label">{{ t("editor.ctxFindReplace") }}</span>
+            <span class="ed-ctx-kbd">Ctrl+H</span>
+          </button>
+          <button
+            v-if="tab.kind === 'markdown'"
+            class="ed-ctx-item"
+            @click="handleCtxSaveAsMarkdown"
+          >
+            <Download :size="14" />
+            <span class="ed-ctx-label">{{ t("editor.exportMarkdownItem") }}</span>
+          </button>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -1137,4 +1311,59 @@ watch(() => props.tab.jumpNonce, () => {
 }
 .editor-body { flex: 1; display: flex; min-height: 0; min-width: 0; overflow: hidden; position: relative; }
 .cm-host { flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+.ed-ctx-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 3200;
+}
+.ed-ctx-menu {
+  position: fixed;
+  min-width: 196px;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.ed-ctx-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  text-align: left;
+  white-space: nowrap;
+}
+.ed-ctx-item:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--accent);
+}
+.ed-ctx-item:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+.ed-ctx-label {
+  flex: 1;
+}
+.ed-ctx-kbd {
+  font-family: var(--font-code);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.ed-ctx-sep {
+  height: 1px;
+  background: var(--border-color);
+  margin: 4px 2px;
+}
 </style>

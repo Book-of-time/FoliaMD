@@ -836,6 +836,75 @@ select {
 .folia-code-card.hide-line-nums .folia-code-ln {
   display: none;
 }
+.folia-code-card.is-folded .folia-code-row:nth-child(n + 4) {
+  display: none;
+}
+.folia-code-card.is-folded .folia-code-body {
+  padding-bottom: 6px;
+  -webkit-mask-image: linear-gradient(to bottom, #000 55%, rgba(0, 0, 0, 0.32) 100%);
+  mask-image: linear-gradient(to bottom, #000 55%, rgba(0, 0, 0, 0.32) 100%);
+}
+.folia-code-fold-bar {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  padding: 5px 12px;
+  border: none;
+  border-top: 1px dashed var(--border-color);
+  background: color-mix(in srgb, var(--bg-base) 75%, transparent);
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.12s, color 0.12s;
+}
+.folia-code-card.is-folded .folia-code-fold-bar {
+  display: flex;
+}
+.folia-code-fold-bar:hover {
+  background: var(--bg-hover);
+  color: var(--accent);
+}
+.folia-preview-code-wrap {
+  position: relative;
+  margin: 0.9em 0;
+}
+.folia-preview-code-wrap > pre {
+  margin: 0 !important;
+}
+.folia-preview-code-wrap.is-folded > pre {
+  max-height: 5.8em;
+  overflow: hidden;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+  -webkit-mask-image: linear-gradient(to bottom, #000 55%, rgba(0, 0, 0, 0.32) 100%);
+  mask-image: linear-gradient(to bottom, #000 55%, rgba(0, 0, 0, 0.32) 100%);
+}
+.folia-preview-code-fold-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  padding: 5px 12px;
+  border: 1px solid var(--border-color);
+  border-top: 1px dashed var(--border-color);
+  border-radius: 0 0 8px 8px;
+  background: color-mix(in srgb, var(--bg-base) 80%, transparent);
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.12s, color 0.12s;
+}
+.folia-preview-code-fold-bar:hover {
+  background: var(--bg-hover);
+  color: var(--accent);
+}
 :root {
   --syn-keyword: #c02641;
   --syn-func: #6d28d9;

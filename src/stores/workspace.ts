@@ -60,6 +60,7 @@ export interface WorkspaceEntry {
   collapsed: boolean;
   sortOrder?: SortOrder;
   remoteImageMode?: RemoteImageMode;
+  missing?: boolean;
   tree: FileNode | null;
 }
 
@@ -552,24 +553,69 @@ export const useWorkspaceStore = defineStore("workspace", () => {
     if (manualChanged) manualOrders.value = nextManuals;
   }
 
+  const notifiedMissingIds = new Set<string>();
+
   async function syncRegisteredRoots() {
     if (!isTauriRuntime()) return;
-    await ipc.registerWorkspaces(workspaces.value.map((w) => w.rootPath));
+    await ipc.registerWorkspaces(
+      workspaces.value.filter((w) => !w.missing).map((w) => w.rootPath)
+    );
   }
 
-  async function refreshWorkspace(id: string) {
+  async function refreshWorkspace(id: string): Promise<boolean> {
     const ws = workspaces.value.find((w) => w.id === id);
-    if (!ws || !isTauriRuntime()) return;
+    if (!ws || !isTauriRuntime()) return true;
     const settings = useSettingsStore();
     try {
       ws.tree = await ipc.scanWorkspace(ws.id, ws.rootPath, settings.state.showHiddenFiles);
+      ws.missing = false;
+      notifiedMissingIds.delete(id);
       workspaceRevisions.value = {
         ...workspaceRevisions.value,
         [id]: (workspaceRevisions.value[id] ?? 0) + 1,
       };
+      return true;
     } catch (err) {
       console.error("Failed to scan workspace:", ws.rootPath, err);
+      ws.missing = true;
+      ws.tree = null;
+      return false;
     }
+  }
+
+  async function checkWorkspacesHealth(): Promise<WorkspaceEntry[]> {
+    if (!isTauriRuntime() || workspaces.value.length === 0) return [];
+    const newlyMissing: WorkspaceEntry[] = [];
+    await Promise.all(
+      workspaces.value.map(async (ws) => {
+        const ok = await refreshWorkspace(ws.id);
+        if (!ok && !notifiedMissingIds.has(ws.id)) {
+          notifiedMissingIds.add(ws.id);
+          newlyMissing.push(ws);
+        }
+      })
+    );
+    return newlyMissing;
+  }
+
+  async function relocateWorkspace(id: string): Promise<string | null> {
+    const ws = workspaces.value.find((w) => w.id === id);
+    if (!ws) return null;
+    const dir = await ipc.pickFolderDialog(t("sidebar.pickFolderTitle"));
+    if (!dir) return null;
+    const oldDefaultName = getDefaultWorkspaceName(ws.rootPath);
+    ws.rootPath = dir;
+    if (ws.name === oldDefaultName) {
+      ws.name = getDefaultWorkspaceName(dir);
+    }
+    ws.missing = false;
+    notifiedMissingIds.delete(id);
+    const next = new Set(expandedFolders.value);
+    next.add(normalizeKey(dir));
+    expandedFolders.value = next;
+    await syncRegisteredRoots();
+    await refreshWorkspace(id);
+    return dir;
   }
 
   async function refreshWorkspacesForPaths(paths: string[]) {
@@ -843,6 +889,8 @@ export const useWorkspaceStore = defineStore("workspace", () => {
     collapseAllTrees,
     expandAllWorkspaces,
     refreshWorkspace,
+    checkWorkspacesHealth,
+    relocateWorkspace,
     refreshWorkspacesForPaths,
     refreshAll,
     toggleFolder,

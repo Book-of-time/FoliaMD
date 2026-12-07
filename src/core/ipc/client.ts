@@ -433,6 +433,15 @@ export const ipc = {
     });
   },
 
+  async pickSaveMarkdownDialog(defaultName: string): Promise<string | null> {
+    const selected = await save({
+      title: "另存为 Markdown",
+      defaultPath: defaultName,
+      filters: [{ name: "Markdown 文档", extensions: ["md", "markdown"] }],
+    });
+    return selected ?? null;
+  },
+
   async pickSaveHtmlDialog(defaultName: string): Promise<string | null> {
     const selected = await save({
       title: "导出为 HTML",

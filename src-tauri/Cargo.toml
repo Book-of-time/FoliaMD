@@ -3,7 +3,7 @@ members = ["fmd"]
 
 [package]
 name = "folia"
-version = "0.2.0-bod-fork.1"
+version = "0.2.1-bod-fork.1"
 description = "Lightweight local-first Markdown note manager"
 authors = ["harry <https://mianao.info>"]
 license = "GPL-3.0"
