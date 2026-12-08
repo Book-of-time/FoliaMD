@@ -525,21 +525,23 @@ async function handleCtxCut() {
 async function handleCtxPaste() {
   closeEditorContextMenu();
   if (!view || props.tab.readOnly) return;
+  view.focus();
   try {
     const text = await navigator.clipboard.readText();
     if (text) {
+      if (props.tab.kind === "markdown" && !props.tab.isLarge && trySmartPasteUrl(text)) {
+        return;
+      }
       const sel = view.state.selection.main;
       view.dispatch({
         changes: { from: sel.from, to: sel.to, insert: text },
         selection: { anchor: sel.from + text.length },
       });
-      view.focus();
       return;
     }
   } catch {
     // Fallback to native paste command if clipboard readText is blocked
   }
-  view.focus();
   document.execCommand("paste");
 }
 
@@ -690,6 +692,216 @@ async function handleImageBlobSave(blob: Blob, suggestedName?: string) {
   }
 }
 
+// VS Code-style "Paste As..." floating switcher when pasting a standalone URL
+type PasteUrlMode = "text" | "link" | "image";
+const pasteAs = reactive<{
+  visible: boolean;
+  x: number;
+  y: number;
+  from: number;
+  to: number;
+  url: string;
+  selectedLabel: string;
+  defaultImageAlt: string;
+  isImageUrl: boolean;
+  mode: PasteUrlMode;
+}>({
+  visible: false,
+  x: 0,
+  y: 0,
+  from: 0,
+  to: 0,
+  url: "",
+  selectedLabel: "",
+  defaultImageAlt: "image",
+  isImageUrl: false,
+  mode: "text",
+});
+let pasteAsDismissTimer: ReturnType<typeof setTimeout> | null = null;
+let isApplyingPasteAs = false;
+
+function dismissPasteAs() {
+  if (pasteAsDismissTimer) {
+    clearTimeout(pasteAsDismissTimer);
+    pasteAsDismissTimer = null;
+  }
+  pasteAs.visible = false;
+}
+
+function schedulePasteAsAutoDismiss() {
+  if (pasteAsDismissTimer) clearTimeout(pasteAsDismissTimer);
+  pasteAsDismissTimer = setTimeout(() => {
+    pasteAs.visible = false;
+    pasteAsDismissTimer = null;
+  }, 7000);
+}
+
+function looksLikeImageUrl(rawUrl: string): boolean {
+  try {
+    const u = new URL(rawUrl);
+    if (/\.(?:png|jpe?g|gif|webp|svg|bmp|avif|ico)$/i.test(u.pathname)) return true;
+    const q = u.search.toLowerCase();
+    if (/(?:format|fm)=(?:png|jpe?g|gif|webp|avif|svg)\b/.test(q)) return true;
+    if (/image(?:view2|mogr2)|x-oss-process=image/.test(q)) return true;
+  } catch {
+    // ignore malformed URL
+  }
+  return false;
+}
+
+function deriveImageAltFromUrl(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    const seg = decodeURIComponent(u.pathname.split("/").pop() || "");
+    const stem = seg.replace(/\.[^.]+$/, "").trim();
+    if (stem && stem.length <= 48) return stem;
+  } catch {
+    // ignore
+  }
+  return "image";
+}
+
+function isInsideCodeOrLinkContext(state: EditorState, pos: number): boolean {
+  const line = state.doc.lineAt(pos);
+  const before = line.text.slice(0, pos - line.from);
+  if (/(\]\(|<|href=["']|src=["'])$/.test(before)) return true;
+  const backticksBefore = (before.match(/`/g) ?? []).length;
+  if (backticksBefore % 2 === 1) return true;
+  let inFence = false;
+  for (let ln = 1; ln < line.number; ln++) {
+    if (/^\s*(?:`{3,}|~{3,})/.test(state.doc.line(ln).text)) {
+      inFence = !inFence;
+    }
+  }
+  return inFence;
+}
+
+function formatPastedUrl(
+  mode: PasteUrlMode,
+  url: string,
+  selectedLabel: string,
+  defaultImageAlt: string
+): { text: string; cursorOffset: number } {
+  if (mode === "text") {
+    return { text: url, cursorOffset: url.length };
+  }
+  if (mode === "link") {
+    const text = `[${selectedLabel}](${url})`;
+    // If no label was selected, place cursor right inside `[|](url)` so user can type label immediately
+    return {
+      text,
+      cursorOffset: selectedLabel ? text.length : 1,
+    };
+  }
+  const alt = selectedLabel || defaultImageAlt;
+  const text = `![${alt}](${url})`;
+  return { text, cursorOffset: text.length };
+}
+
+function scheduleAutoDownloadRemoteImagesIfEnabled() {
+  const mode = wsStore.getEffectiveRemoteImageMode(
+    props.tab.workspaceId,
+    settings.state.remoteImageDownloadMode
+  );
+  if (mode !== "auto") return;
+  const targetTabId = props.tab.id;
+  setTimeout(() => {
+    void tabsStore.localizeRemoteImagesInTab(targetTabId, {
+      forceRetry: false,
+      saveAfter: false,
+      silentIfNone: true,
+    });
+  }, 140);
+}
+
+function trySmartPasteUrl(rawPlainText: string): boolean {
+  if (!view || props.tab.readOnly || props.tab.kind !== "markdown" || props.tab.isLarge) {
+    return false;
+  }
+  const trimmed = rawPlainText.trim();
+  if (!/^https?:\/\/[^\s<>"]+$/i.test(trimmed)) return false;
+
+  const sel = view.state.selection.main;
+  if (isInsideCodeOrLinkContext(view.state, sel.from)) return false;
+
+  const selectedLabel = sel.empty
+    ? ""
+    : view.state.sliceDoc(sel.from, sel.to).replace(/\r?\n/g, " ").trim();
+  const isImageUrl = looksLikeImageUrl(trimmed);
+  const defaultImageAlt = deriveImageAltFromUrl(trimmed);
+  const initialMode: PasteUrlMode = isImageUrl ? "image" : selectedLabel ? "link" : "text";
+  const formatted = formatPastedUrl(initialMode, trimmed, selectedLabel, defaultImageAlt);
+
+  isApplyingPasteAs = true;
+  view.dispatch({
+    changes: { from: sel.from, to: sel.to, insert: formatted.text },
+    selection: { anchor: sel.from + formatted.cursorOffset },
+  });
+  isApplyingPasteAs = false;
+
+  pasteAs.from = sel.from;
+  pasteAs.to = sel.from + formatted.text.length;
+  pasteAs.url = trimmed;
+  pasteAs.selectedLabel = selectedLabel;
+  pasteAs.defaultImageAlt = defaultImageAlt;
+  pasteAs.isImageUrl = isImageUrl;
+  pasteAs.mode = initialMode;
+
+  const coords = view.coordsAtPos(Math.min(pasteAs.to, view.state.doc.length));
+  if (coords) {
+    const pillW = 290;
+    const pillH = 34;
+    const margin = 10;
+    pasteAs.x = Math.max(margin, Math.min(coords.left, window.innerWidth - pillW - margin));
+    const belowY = coords.bottom + 6;
+    pasteAs.y =
+      belowY + pillH > window.innerHeight - margin
+        ? Math.max(margin, coords.top - pillH - 6)
+        : belowY;
+    pasteAs.visible = true;
+    schedulePasteAsAutoDismiss();
+  }
+
+  if (initialMode === "image") {
+    scheduleAutoDownloadRemoteImagesIfEnabled();
+  }
+  return true;
+}
+
+function applyPasteAsMode(mode: PasteUrlMode) {
+  if (!view || !pasteAs.visible) return;
+  if (pasteAs.mode === mode) {
+    dismissPasteAs();
+    view.focus();
+    return;
+  }
+  const docLen = view.state.doc.length;
+  if (pasteAs.from < 0 || pasteAs.to > docLen || pasteAs.from > pasteAs.to) {
+    dismissPasteAs();
+    return;
+  }
+  const formatted = formatPastedUrl(
+    mode,
+    pasteAs.url,
+    pasteAs.selectedLabel,
+    pasteAs.defaultImageAlt
+  );
+  isApplyingPasteAs = true;
+  view.dispatch({
+    changes: { from: pasteAs.from, to: pasteAs.to, insert: formatted.text },
+    selection: { anchor: pasteAs.from + formatted.cursorOffset },
+  });
+  isApplyingPasteAs = false;
+
+  pasteAs.to = pasteAs.from + formatted.text.length;
+  pasteAs.mode = mode;
+  schedulePasteAsAutoDismiss();
+  if (mode === "image") {
+    scheduleAutoDownloadRemoteImagesIfEnabled();
+  }
+  view.focus();
+}
+
 function handleDomPaste(event: ClipboardEvent): boolean {
   if (props.tab.readOnly) return false;
   const items = event.clipboardData?.items;
@@ -706,23 +918,15 @@ function handleDomPaste(event: ClipboardEvent): boolean {
     }
   }
 
-  // Auto-download remote images when pasting Markdown/HTML text in an "auto" vault
   const plainText = event.clipboardData?.getData("text/plain") ?? "";
+  if (plainText && trySmartPasteUrl(plainText)) {
+    event.preventDefault();
+    return true;
+  }
+
+  // Auto-download remote images when pasting Markdown/HTML text in an "auto" vault
   if (plainText && listUniqueRemoteImageUrls(plainText).length > 0) {
-    const mode = wsStore.getEffectiveRemoteImageMode(
-      props.tab.workspaceId,
-      settings.state.remoteImageDownloadMode
-    );
-    if (mode === "auto") {
-      const targetTabId = props.tab.id;
-      setTimeout(() => {
-        void tabsStore.localizeRemoteImagesInTab(targetTabId, {
-          forceRetry: false,
-          saveAfter: false,
-          silentIfNone: true,
-        });
-      }, 140);
-    }
+    scheduleAutoDownloadRemoteImagesIfEnabled();
   }
   return false;
 }
@@ -836,6 +1040,10 @@ function mountEditor() {
         {
           key: "Escape",
           run: () => {
+            if (pasteAs.visible) {
+              dismissPasteAs();
+              return true;
+            }
             if (findBarOpen.value) {
               closeFindBar();
               return true;
@@ -863,6 +1071,9 @@ function mountEditor() {
         drop: (e) => (enableMarkdownFeatures ? handleDomDrop(e) : false),
       }),
       EditorView.updateListener.of((update) => {
+        if (pasteAs.visible && !isApplyingPasteAs && (update.docChanged || update.selectionSet)) {
+          dismissPasteAs();
+        }
         if (update.docChanged && !suppressDocChange) {
           const text = update.state.doc.toString();
           tabsStore.updateTabContent(props.tab.id, text);
@@ -990,6 +1201,7 @@ onActivated(() => {
 });
 
 onBeforeUnmount(() => {
+  dismissPasteAs();
   if (view) {
     const dom = view.scrollDOM;
     if (!restoringScroll && dom.isConnected && dom.clientHeight > 0) {
@@ -1192,6 +1404,38 @@ watch(() => props.tab.jumpNonce, () => {
           </button>
         </div>
       </div>
+      <div
+        v-if="pasteAs.visible"
+        class="paste-as-pill"
+        :style="{ left: `${pasteAs.x}px`, top: `${pasteAs.y}px` }"
+        @mousedown.prevent
+      >
+        <span class="paste-as-label">{{ t("editor.pasteAsLabel") }}</span>
+        <button
+          type="button"
+          class="paste-as-btn"
+          :class="{ active: pasteAs.mode === 'text' }"
+          @click="applyPasteAsMode('text')"
+        >
+          {{ t("editor.pasteAsText") }}
+        </button>
+        <button
+          type="button"
+          class="paste-as-btn"
+          :class="{ active: pasteAs.mode === 'link' }"
+          @click="applyPasteAsMode('link')"
+        >
+          {{ t("editor.pasteAsLink") }}
+        </button>
+        <button
+          type="button"
+          class="paste-as-btn"
+          :class="{ active: pasteAs.mode === 'image' }"
+          @click="applyPasteAsMode('image')"
+        >
+          {{ t("editor.pasteAsImage") }}
+        </button>
+      </div>
     </Teleport>
   </div>
 </template>
@@ -1324,5 +1568,45 @@ watch(() => props.tab.jumpNonce, () => {
   height: 1px;
   background: var(--border-color);
   margin: 4px 2px;
+}
+.paste-as-pill {
+  position: fixed;
+  z-index: 3150;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 5px 3px 8px;
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-color);
+  box-shadow: var(--shadow-md);
+  font-size: 11.5px;
+  user-select: none;
+}
+.paste-as-label {
+  color: var(--text-muted);
+  margin-right: 3px;
+  white-space: nowrap;
+}
+.paste-as-btn {
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+.paste-as-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.paste-as-btn.active {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  color: var(--accent);
+  font-weight: 600;
 }
 </style>
