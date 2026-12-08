@@ -685,9 +685,17 @@ pub fn reveal_in_file_manager(path: String) -> Result<(), FoliaError> {
     let target = canonicalize_clean(Path::new(&path))?;
     #[cfg(target_os = "windows")]
     {
-        Command::new("explorer")
-            .arg(format!("/select,{}", target.display()))
-            .spawn()?;
+        if target.is_dir() {
+            // `explorer /select,<dir>` redirects to the shell known folder when the
+            // directory name matches a known-folder alias (e.g. "文档"/Documents),
+            // opening the user profile folder instead of the real directory. Opening
+            // the absolute path directly is not affected by that resolution.
+            Command::new("explorer").arg(&target).spawn()?;
+        } else {
+            Command::new("explorer")
+                .args(&["/select,", &target.display().to_string()])
+                .spawn()?;
+        }
     }
     #[cfg(target_os = "macos")]
     {
