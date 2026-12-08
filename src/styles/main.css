@@ -333,14 +333,22 @@ select {
 }
 .cm-md-inline-code {
   font-family: var(--font-code);
-  background: color-mix(in srgb, var(--md-code-bg) 85%, transparent);
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--border-color) 65%, transparent);
   color: var(--md-code) !important;
-  padding: 2px 6px;
+  padding: 1px 6px;
   border-radius: 5px;
   font-size: 0.88em;
 }
+[data-theme-mode="dark"] .cm-md-inline-code {
+  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
+}
 .cm-md-inline-code > span { color: inherit; }
 .cm-md-link { color: var(--md-link) !important; text-decoration: none; cursor: pointer; border-bottom: 1px dashed color-mix(in srgb, var(--md-link) 55%, transparent); }
+.cm-activeLine .cm-md-link,
+.editor-wrapper[data-edit-mode="source"] .cm-md-link {
+  cursor: text;
+}
 .cm-md-link > span { color: inherit !important; }
 .cm-md-link:hover { border-bottom-style: solid; }
 .cm-md-link-broken {

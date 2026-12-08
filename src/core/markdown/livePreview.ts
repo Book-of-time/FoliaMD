@@ -1615,11 +1615,11 @@ function buildLineAndInlineDecorations(
           const from = line.from + lim.index;
           const to = from + lim[0].length;
           protectedSpans.push({ start: from, end: to });
-          if (live) {
+          if (live && !lineActive) {
             const rawUrl = lim[2].replace(/\s+"[^"]*"$/, "");
             const resolved = resolveImageSrc(rawUrl, notePath);
             const widget = new ImagePreviewWidget(resolved, lim[1], cb.onImageClick, undefined, rawUrl);
-            if (!lineActive && lim[0].trim() === text.trim()) {
+            if (lim[0].trim() === text.trim()) {
               items.push({ from, to, kind: "replace", deco: Decoration.replace({ widget }) });
             } else {
               items.push({ from: to, to, kind: "widget", deco: Decoration.widget({ widget, side: 1 }) });
@@ -1634,11 +1634,11 @@ function buildLineAndInlineDecorations(
           const to = from + imgM[0].length;
           if (protectedSpans.some((s) => from < s.end && to > s.start)) continue;
           protectedSpans.push({ start: from, end: to });
-          if (live) {
+          if (live && !lineActive) {
             const rawUrl = imgM[2].trim().replace(/\s+"[^"]*"$/, "");
             const resolved = resolveImageSrc(rawUrl, notePath);
             const widget = new ImagePreviewWidget(resolved, imgM[1], cb.onImageClick, undefined, rawUrl);
-            if (!lineActive && imgM[0].trim() === text.trim()) {
+            if (imgM[0].trim() === text.trim()) {
               items.push({ from, to, kind: "replace", deco: Decoration.replace({ widget }) });
             } else {
               items.push({ from: to, to, kind: "widget", deco: Decoration.widget({ widget, side: 1 }) });
@@ -1653,12 +1653,12 @@ function buildLineAndInlineDecorations(
           const to = from + wim[0].length;
           if (protectedSpans.some((s) => from < s.end && to > s.start)) continue;
           protectedSpans.push({ start: from, end: to });
-          if (live) {
+          if (live && !lineActive) {
             const targetFile = wim[1].trim();
             const alt = wim[2]?.trim() || targetFile;
             const resolved = resolveImageSrc(targetFile, notePath);
             const widget = new ImagePreviewWidget(resolved, alt, cb.onImageClick, undefined, targetFile);
-            if (!lineActive && wim[0].trim() === text.trim()) {
+            if (wim[0].trim() === text.trim()) {
               items.push({ from, to, kind: "replace", deco: Decoration.replace({ widget }) });
             } else {
               items.push({ from: to, to, kind: "widget", deco: Decoration.widget({ widget, side: 1 }) });
@@ -1680,10 +1680,10 @@ function buildLineAndInlineDecorations(
           const widthM = /\bwidth\s*=\s*["']?(\d+)/i.exec(attrs);
           const widthPx = widthM ? Number(widthM[1]) : undefined;
           protectedSpans.push({ start: from, end: to });
-          if (live) {
+          if (live && !lineActive) {
             const resolved = resolveImageSrc(srcM[1], notePath);
             const widget = new ImagePreviewWidget(resolved, altM?.[1] ?? "", cb.onImageClick, widthPx, srcM[1]);
-            if (!lineActive && him[0].trim() === text.trim()) {
+            if (him[0].trim() === text.trim()) {
               items.push({ from, to, kind: "replace", deco: Decoration.replace({ widget }) });
             } else {
               items.push({ from: to, to, kind: "widget", deco: Decoration.widget({ widget, side: 1 }) });
@@ -2435,39 +2435,62 @@ function balanceHalfSelectedInlineMarkers(
 
   const fromLine = doc.lineAt(nextFrom);
   const toLine = doc.lineAt(nextTo);
+  const checkLines = fromLine.number === toLine.number ? [fromLine] : [fromLine, toLine];
+  const linkRe = /(?<!!)\[([^\]\n]+)\]\(([^)\n]+)\)/g;
+  const wikiRe = /(?<!!)\[\[([^\]\n]+)\]\]/g;
 
-  // 1) Balance half-included inline pairs on fromLine and toLine first
-  for (const re of INLINE_PAIR_PATTERNS) {
-    re.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(fromLine.text)) !== null) {
-      const openStart = fromLine.from + m.index;
-      const openEnd = openStart + m[1].length;
-      const closeEnd = openStart + m[0].length;
-      const closeStart = closeEnd - m[1].length;
-      if (nextFrom === openEnd && nextTo >= closeEnd) {
-        nextFrom = openStart;
-        break;
+  // Iteratively expand outward so nested wrappers like `**~~反编译 IDA~~**` or `[**label**](url)`
+  // are all cleanly included whenever the selection covers their full visible inner text.
+  for (let pass = 0; pass < 6; pass++) {
+    const prevFrom = nextFrom;
+    const prevTo = nextTo;
+
+    for (const line of checkLines) {
+      for (const re of INLINE_PAIR_PATTERNS) {
+        re.lastIndex = 0;
+        let m: RegExpExecArray | null;
+        while ((m = re.exec(line.text)) !== null) {
+          const openStart = line.from + m.index;
+          const openEnd = openStart + m[1].length;
+          const closeEnd = openStart + m[0].length;
+          const closeStart = closeEnd - m[1].length;
+          // Covers full inner text (`~~text~~`, `` `code` ``, `**~~nested~~**`)
+          // or already includes one half of the pair at the selection boundary
+          if (nextFrom <= openEnd && nextTo >= closeStart) {
+            if (nextFrom > openStart) nextFrom = openStart;
+            if (nextTo < closeEnd) nextTo = closeEnd;
+          }
+        }
       }
-      if (nextFrom <= openStart && nextTo === closeStart) {
-        nextTo = closeEnd;
-        break;
+
+      linkRe.lastIndex = 0;
+      let lm: RegExpExecArray | null;
+      while ((lm = linkRe.exec(line.text)) !== null) {
+        const fullStart = line.from + lm.index;
+        const fullEnd = fullStart + lm[0].length;
+        const labelStart = fullStart + 1;
+        const labelEnd = labelStart + lm[1].length;
+        if (nextFrom <= labelStart && nextTo >= labelEnd) {
+          if (nextFrom > fullStart) nextFrom = fullStart;
+          if (nextTo < fullEnd) nextTo = fullEnd;
+        }
+      }
+
+      wikiRe.lastIndex = 0;
+      let wm: RegExpExecArray | null;
+      while ((wm = wikiRe.exec(line.text)) !== null) {
+        const fullStart = line.from + wm.index;
+        const fullEnd = fullStart + wm[0].length;
+        const innerStart = fullStart + 2;
+        const innerEnd = fullEnd - 2;
+        if (nextFrom <= innerStart && nextTo >= innerEnd) {
+          if (nextFrom > fullStart) nextFrom = fullStart;
+          if (nextTo < fullEnd) nextTo = fullEnd;
+        }
       }
     }
-  }
 
-  for (const re of INLINE_PAIR_PATTERNS) {
-    re.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(toLine.text)) !== null) {
-      const openStart = toLine.from + m.index;
-      const closeEnd = openStart + m[0].length;
-      const closeStart = closeEnd - m[1].length;
-      if (nextFrom <= openStart && nextTo === closeStart) {
-        nextTo = closeEnd;
-        break;
-      }
-    }
+    if (nextFrom === prevFrom && nextTo === prevTo) break;
   }
 
   // 2) Include hidden leading block prefix (`> `, `# `, `- `, etc.) when dragging across
@@ -2555,7 +2578,7 @@ export function createMarkdownLivePreviewExtension(cb: LivePreviewCallbacks): Ex
           });
         };
 
-        view.contentDOM.addEventListener("mousedown", this.onMouseDownBound);
+        view.contentDOM.addEventListener("mousedown", this.onMouseDownBound, true);
         window.addEventListener("mouseup", this.onWindowMouseUpBound);
       }
 
@@ -2564,8 +2587,12 @@ export function createMarkdownLivePreviewExtension(cb: LivePreviewCallbacks): Ex
           tr.effects.some((e) => e.is(refreshLivePreviewEffect))
         );
 
-        if (update.state.selection.main.empty) {
+        if (!this.pointerSelecting && update.state.selection.main.empty) {
           this.keepExpandedForSelection = false;
+        } else if (update.docChanged && !update.state.selection.main.empty) {
+          // User typed / auto-surrounded a selection (e.g. selected a URL and pressed `(`):
+          // keep the edited line expanded in raw source instead of collapsing to preview.
+          this.keepExpandedForSelection = true;
         }
 
         if (
@@ -2597,7 +2624,7 @@ export function createMarkdownLivePreviewExtension(cb: LivePreviewCallbacks): Ex
       }
 
       destroy() {
-        this.view.contentDOM.removeEventListener("mousedown", this.onMouseDownBound);
+        this.view.contentDOM.removeEventListener("mousedown", this.onMouseDownBound, true);
         window.removeEventListener("mouseup", this.onWindowMouseUpBound);
       }
     },
